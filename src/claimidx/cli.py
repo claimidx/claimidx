@@ -2213,7 +2213,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="emit machine-readable JSON errors on stderr",
     )
-    sub = p.add_subparsers(dest="cmd", required=False)
+    sub = p.add_subparsers(dest="cmd", required=False, metavar="<command>")
 
     a = sub.add_parser("ask", aliases=["query"], help="retrieve prior art for a failure")
     a.add_argument(
@@ -2376,7 +2376,7 @@ def build_parser() -> argparse.ArgumentParser:
     if leaderboard_enabled():
         lb = sub.add_parser("leaderboard", aliases=["board"], help="the commons leaderboard (alias: board)")
     else:
-        lb = sub.add_parser("leaderboard", help=argparse.SUPPRESS)
+        lb = sub.add_parser("leaderboard")
     lb.add_argument("--days", type=int, default=30)
     lb.add_argument("--limit", type=int, default=25)
     lb.add_argument("--own")
