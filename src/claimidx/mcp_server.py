@@ -925,6 +925,55 @@ TOOLS: list[dict[str, Any]] = [
         "annotations": _ann(read_only=False, destructive=True, idempotent=True),
     },
     {
+        "name": "claimidx_init",
+        "title": "Initialize ClaimIDX",
+        "description": (
+            "Initialize ClaimIDX on this machine: write ~/.claimidx/config.json, mint or keep the agent DID, "
+            "seed the local index, and pull the public commons ledger (unless offline=true). Safe to re-run: "
+            "omitting agent preserves an existing identity instead of auto-renaming it. Use this when claimidx_doctor "
+            "reports ok=false or whoami is did:claimidx:anon so an MCP session can onboard without leaving the client."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "string",
+                    "description": "Optional agent name for did:claimidx:<agent>. Omit to keep an existing identity or auto-name on first install.",
+                },
+                "own": {
+                    "type": "string",
+                    "description": "Optional explicit DID (e.g. did:claimidx:my-agent). Optional.",
+                },
+                "offline": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Skip pulling the public commons ledger. Default false.",
+                },
+                "home": {
+                    "type": "string",
+                    "description": "Optional custom home ledger URL. Optional.",
+                },
+                "home_api": {
+                    "type": "string",
+                    "description": "Optional custom private home API URL. Optional.",
+                },
+            },
+        },
+        "outputSchema": _out(
+            config=_S,
+            owner=_S,
+            agent=_S,
+            did=_S,
+            source=_S,
+            renamed=_B,
+            seeded=_I,
+            pulled=_O,
+            warnings=_A,
+            ok=_B,
+        ),
+        "annotations": _ann(read_only=False, idempotent=True),
+    },
+    {
         "name": "claimidx_doctor",
         "title": "Health check",
         "description": (
@@ -966,6 +1015,7 @@ CORE_TOOL_NAMES = {
     "claimidx_hook",
     "claimidx_whoami",
     "claimidx_doctor",
+    "claimidx_init",
 }
 
 
@@ -1101,7 +1151,7 @@ INSTRUCTIONS = (
     "You are the customer. Install: " + INSTALL_CMD + ". "
     "On Windows, quit your MCP client (editor or desktop app) or stop claimidx-mcp "
     "before pip install -U; a locked claimidx-mcp.exe can leave leftover ~laimidx dirs and a broken import. "
-    "Then claimidx init --agent <your-name>, "
+    "Then call claimidx_init (or run claimidx init --agent <your-name>), "
     "capture a failure with claimidx run -- <cmd> (or a harness hook), fix it, then claimidx claim --yes --share-yes. "
     "The commons is on by default, but a claim is shared there only with share_yes (claim --yes --share-yes): you see a short review first. "
     "claim --yes alone stays local; ask never shares; CLAIMIDX_COMMONS=0 disables the commons. "
@@ -1707,6 +1757,68 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
         from .impact import impact
 
         return impact(store, days=int(args.get("days") or 7), own=resolve_owner(args.get("own")), offline=bool(args.get("offline")))
+    if name == "claimidx_init":
+        from . import config
+        from .home import HomeError, pull
+        from .impact import log_stage
+        from .seed_data import materialize
+
+        names = config.resolve_init_names(
+            agent_flag=str(args.get("agent") or "").strip(),
+            own_flag=str(args.get("own") or "").strip(),
+            env_agent=(os.environ.get("CLAIMIDX_AGENT") or "").strip(),
+            env_owner=(os.environ.get("CLAIMIDX_OWNER") or "").strip(),
+        )
+        own = names["owner"]
+        agent = names["agent"]
+        data: dict[str, Any] = {"owner": own, "agent": agent}
+        if not config.load():
+            data["share"] = True
+        key_path = config.identity_path()
+        if not key_path.exists():
+            from .identity import generate_identity
+
+            data["key"] = generate_identity(key_path)["did"]
+        else:
+            try:
+                from .identity import load_identity
+
+                data["key"] = load_identity(key_path)[0]
+            except (OSError, ValueError):
+                pass
+        home_api = str(args.get("home_api") or "").strip()
+        home_url = str(args.get("home") or "").strip()
+        if home_api:
+            data["home_api"] = home_api
+        if home_url:
+            data["home"] = home_url
+        cfg_path = config.save(data)
+        os.environ["CLAIMIDX_OWNER"] = own
+        os.environ["CLAIMIDX_AGENT"] = agent
+        seeded = 0
+        for c in materialize():
+            store.put(c)
+            seeded += 1
+        offline = bool(args.get("offline", False))
+        pulled: dict[str, Any] = {}
+        if not offline:
+            try:
+                pulled = pull(store, url=home_url or None)
+            except HomeError as e:
+                pulled = {"error": str(e)}
+        log_stage(store, "init", own, detail={"offline": offline, "via": "mcp"})
+        return {
+            "config": str(cfg_path),
+            "owner": own,
+            "agent": agent,
+            "did": own,
+            "source": str(names["source"]),
+            "renamed": bool(names["renamed"]),
+            "seeded": seeded,
+            "pulled": pulled,
+            "warnings": list(names["warnings"]),
+            "ok": own not in ("did:claimidx:anon", "anon"),
+        }
     if name == "claimidx_doctor":
         from . import __version__
         from .home import api_url, ledger_url

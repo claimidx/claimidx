@@ -166,6 +166,11 @@
       "description": "Keep only claims whose eval can prove their failure. Each local claim's eval is upgraded where the claim says how (an exact pin becomes a version check, a missing module becomes an import, a Go package `go list`, a crate `cargo pkgid`); what is still a hint after that, or an import on a failure that was not a missing dependency, is retired. Default apply=false only reports seen/kept/upgraded/dropped with ids; apply=true deletes the hint rows and writes the upgraded evals. Retired rows come back only re-ingested from the raw error. Use after a bulk ingest, or when claimidx_ask keeps surfacing notes instead of recipes."
     },
     {
+      "name": "claimidx_init",
+      "title": "Initialize ClaimIDX",
+      "description": "Initialize ClaimIDX on this machine: write ~/.claimidx/config.json, mint or keep the agent DID, seed the local index, and pull the public commons ledger (unless offline=true). Safe to re-run: omitting agent preserves an existing identity instead of auto-renaming it. Use this when claimidx_doctor reports ok=false or whoami is did:claimidx:anon so an MCP session can onboard without leaving the client."
+    },
+    {
       "name": "claimidx_doctor",
       "title": "Health check",
       "description": "Health check: version, whoami, index stats, configured home ledger and API, the commons (reachable or not; off when CLAIMIDX_COMMONS=0), session summary, and ok (false when the DID is anonymous). Pass cwd to report which tree markers (package.json, go.mod, Cargo.toml, ...) exist there for tree-scoped evals. Read-only. Use when a tool returned an unexpected error or before wiring a new harness. Returns version, package_version, server_info_version, version_mismatch, whoami, stats, home, home_api, session, ok, tree when cwd is given, and pip_leftovers (tilde-renamed leftover dirs from a half-uninstalled pip upgrade)."

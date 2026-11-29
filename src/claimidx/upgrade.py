@@ -28,12 +28,32 @@ _LEFTOVER = re.compile(r"^~.*aimidx", re.IGNORECASE)
 _CLIENTS = "your MCP client (Cursor, Claude Code, or another editor or desktop app)"
 
 
+def detect_installer(executable: str | None = None) -> str:
+    """Best-effort installer detection from the interpreter path: uv, pipx, or pip."""
+    raw = str(executable or sys.executable or "").replace("\\", "/").lower()
+    if "/uv/tools/claimidx/" in raw or "/.local/share/uv/tools/claimidx/" in raw:
+        return "uv"
+    if "/pipx/venvs/claimidx/" in raw:
+        return "pipx"
+    return "pip"
+
+
 def pip_upgrade_command(executable: str | None = None) -> list[str]:
+    installer = detect_installer(executable)
+    if installer == "uv":
+        return ["uv", "tool", "upgrade", "claimidx"]
+    if installer == "pipx":
+        return ["pipx", "upgrade", "claimidx"]
     return [executable or sys.executable, *PIP_UPGRADE]
 
 
 def format_pip_upgrade_command(executable: str | None = None) -> str:
-    """Shell-ready form: \"<sys.executable>\" -m pip install -U claimidx."""
+    """Shell-ready upgrade command for the detected installer (pip, uv, or pipx)."""
+    installer = detect_installer(executable)
+    if installer == "uv":
+        return "uv tool upgrade claimidx"
+    if installer == "pipx":
+        return "pipx upgrade claimidx"
     return f'"{executable or sys.executable}" -m pip install -U claimidx'
 
 
@@ -136,6 +156,33 @@ def mcp_is_running(processes: list[dict[str, str]] | None = None) -> bool:
     return bool(rows)
 
 
+def _list_mcp_windows_python_cmdline() -> list[dict[str, str]]:
+    """Fallback on Windows when python.exe is running: inspect CommandLine for claimidx.mcp_server."""
+    ps_cmd = 'Get-CimInstance Win32_Process -Filter "Name like \'python%\'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out: list[dict[str, str]] = []
+    for raw in (proc.stdout or "").splitlines():
+        line = raw.strip()
+        if not line or "get-ciminstance" in line.lower():
+            continue
+        if _looks_like_mcp(line):
+            parts = line.split(None, 1)
+            pid = parts[0] if parts and parts[0].isdigit() else ""
+            out.append({"name": "python.exe", "pid": pid, "line": line})
+    return out
+
+
 def _list_mcp_windows() -> list[dict[str, str]]:
     try:
         proc = subprocess.run(
@@ -150,6 +197,7 @@ def _list_mcp_windows() -> list[dict[str, str]]:
     except (OSError, subprocess.TimeoutExpired):
         return []
     out: list[dict[str, str]] = []
+    saw_python = False
     for raw in (proc.stdout or "").splitlines():
         line = raw.strip().strip('"')
         if not line:
@@ -158,6 +206,10 @@ def _list_mcp_windows() -> list[dict[str, str]]:
         name = line.split('","', 1)[0].strip('"')
         if _looks_like_mcp(name):
             out.append({"name": name, "line": line})
+        elif name.lower().startswith("python"):
+            saw_python = True
+    if not out and saw_python:
+        out.extend(_list_mcp_windows_python_cmdline())
     return out
 
 
@@ -255,9 +307,11 @@ def run_upgrade(
     """Plan or run an upgrade. Never spawns pip on Windows. Never raises for process listing."""
     win = os.name == "nt" if windows is None else bool(windows)
     running = mcp_is_running(processes)
+    installer = detect_installer(executable)
     command = format_pip_upgrade_command(executable)
     argv = pip_upgrade_command(executable)
     result: dict[str, Any] = {
+        "installer": installer,
         "command": command,
         "argv": argv,
         "windows": win,

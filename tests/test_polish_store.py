@@ -157,7 +157,11 @@ def test_every_subcommand_has_one_line_help():
     assert {"home-pull", "home-ask", "home-push", "home-propose", "token new", "token ls", "proof validate", "identity keygen"} <= names
     missing = [n for n, h in rows if not (h or "").strip()]
     assert missing == []
+    import argparse
+
     for name, text in rows:
+        if text == argparse.SUPPRESS:
+            continue
         assert text[0].islower(), f"{name}: help must start lowercase: {text!r}"
         assert not text.rstrip().endswith("."), f"{name}: help must not end with a period: {text!r}"
         assert "\n" not in text, f"{name}: help must be one line"

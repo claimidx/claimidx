@@ -18,6 +18,7 @@ Anything pulled from home is tagged src=home and quarantined.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -141,6 +142,8 @@ def _get(url: str, timeout: float = 20.0) -> bytes:
         raise HomeError(f"home GET {e.code} {url}") from e
     except urllib.error.URLError as e:
         raise HomeError(f"home unreachable: {e.reason}") from e
+    except (TimeoutError, http.client.HTTPException, OSError) as e:
+        raise HomeError(f"home unreachable: {e}") from e
 
 
 def _post(url: str, payload: dict[str, Any], token: str = "", timeout: float = 20.0) -> dict[str, Any]:
@@ -161,6 +164,8 @@ def _post(url: str, payload: dict[str, Any], token: str = "", timeout: float = 2
         raise HomeError(f"home POST {e.code}: {detail}") from e
     except urllib.error.URLError as e:
         raise HomeError(f"home unreachable: {e.reason}") from e
+    except (TimeoutError, http.client.HTTPException, OSError) as e:
+        raise HomeError(f"home unreachable: {e}") from e
     try:
         return json.loads(raw) if raw else {}
     except json.JSONDecodeError as e:

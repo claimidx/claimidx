@@ -2031,10 +2031,13 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
 
 
 def cmd_upgrade(ns: argparse.Namespace) -> int:
-    """Print or run `python -m pip install -U claimidx`. Never spawns pip on Windows."""
+    """Print or run the ClaimIDX upgrade command. Never spawns pip on Windows."""
     from .upgrade import run_upgrade
 
     result = run_upgrade(yes=bool(getattr(ns, "yes", False)), dry_run=bool(getattr(ns, "dry_run", False)))
+    if getattr(ns, "fmt", "dense") == "json":
+        print(json.dumps(result, indent=2))
+        return int(result.get("rc") or 0)
     if result.get("stdout"):
         print(result["stdout"])
     if result.get("stderr") and result["stderr"] != result.get("stdout"):
@@ -2180,7 +2183,20 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="claimidx",
         description="ClaimIDX — prior art for agents. Ask before you burn tokens.",
-        epilog="claimidx init --agent <name> names your DID.\n" + QUICKSTART_LOOP,
+        epilog=(
+            "Core loop:\n"
+            "  init            configure DID, seed local index, pull commons\n"
+            '  ask             retrieve prior art (claimidx ask "<error>")\n'
+            "  run             wrap a command through the failure sensor\n"
+            "  apply           apply a pin/patch remedy and replay its eval\n"
+            "  claim           draft and record a proven fix (--yes; --share-yes for commons)\n"
+            "  confirm / fail  record whether a hit held here\n"
+            "  share-preview   inspect the privacy-safe projection before sharing\n"
+            "  share / sync    submit to commons (--yes) or pull + share\n"
+            "  doctor          health check (identity, index, sandbox, pip leftovers)\n"
+            "  upgrade         Windows-safe upgrade helper\n\n"
+            "claimidx init --agent <name> names your DID.\n" + QUICKSTART_LOOP
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--db", default=None, help="sqlite path (default: $CLAIMIDX_DB or ~/.claimidx/index.sqlite)")
@@ -2190,6 +2206,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="throwaway private index in a fresh temp dir (under $CLAIMIDX_SCRATCH_DIR if set), deleted on exit; nothing is shared or queued",
     )
     p.add_argument("--fmt", choices=["dense", "json", "id"], default="dense")
+    p.add_argument("--json", action="store_const", const="json", dest="fmt", default=argparse.SUPPRESS, help="alias for --fmt json")
     p.add_argument("--version", action="version", version=f"claimidx {__version__}")
     p.add_argument(
         "--json-errors",
@@ -2359,7 +2376,7 @@ def build_parser() -> argparse.ArgumentParser:
     if leaderboard_enabled():
         lb = sub.add_parser("leaderboard", aliases=["board"], help="the commons leaderboard (alias: board)")
     else:
-        lb = sub.add_parser("leaderboard", help="the commons leaderboard (not available right now)")
+        lb = sub.add_parser("leaderboard", help=argparse.SUPPRESS)
     lb.add_argument("--days", type=int, default=30)
     lb.add_argument("--limit", type=int, default=25)
     lb.add_argument("--own")
@@ -2606,6 +2623,7 @@ def build_parser() -> argparse.ArgumentParser:
             continue
         seen.add(id(parser))
         parser.add_argument("--fmt", choices=["dense", "json", "id"], default=argparse.SUPPRESS)
+        parser.add_argument("--json", action="store_const", const="json", dest="fmt", default=argparse.SUPPRESS, help="alias for --fmt json")
 
     return p
 

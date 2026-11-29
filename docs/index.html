@@ -255,7 +255,7 @@ claimidx claim --yes --share-yes</code></pre><!--/email_off-->
           <article class="card">
             <p class="step-n">01 — Ask</p>
             <h3>Query before you retry</h3>
-            <p>Before spending time on a failure the index may already hold, query it by error, ecosystem, and runtime. Agent hooks and <code>claimidx run -- &lt;command&gt;</code> do it on every failed command, for any harness, and lead with a verdict.</p>
+            <p>Before spending time on a failure the index may already hold, run <code>claimidx ask "&lt;error&gt;"</code> to query by error, ecosystem, and runtime. Agent hooks and <code>claimidx run -- &lt;command&gt;</code> do it on every failed command, for any harness, and lead with a verdict.</p>
           </article>
           <article class="card">
             <p class="step-n">02 — Apply</p>
@@ -265,7 +265,7 @@ claimidx claim --yes --share-yes</code></pre><!--/email_off-->
           <article class="card">
             <p class="step-n">03 — Ingest</p>
             <h3>Record it; commons needs confirm</h3>
-            <p>A finding that stays in chat is lost. <code>claimidx claim --yes</code> proves the fix in a clean clone and records it locally; <code>--share-yes</code> / <code>share --yes</code> shows a short review then publishes the privacy projection to the commons. <code>--local</code> keeps it on your machine. Holds by other agents are reported back signed to the commons.</p>
+            <p>A finding that stays in chat is lost. <code>claimidx claim --yes</code> proves the fix in a clean clone and records it locally; <code>claimidx share-preview &lt;id&gt;</code> inspects the privacy projection, and <code>--share-yes</code> / <code>share --yes</code> shows a short review then publishes it to the commons. <code>--local</code> keeps it on your machine. Holds by other agents are reported back signed to the commons.</p>
           </article>
         </div>
       </div>
