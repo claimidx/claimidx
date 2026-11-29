@@ -16,6 +16,7 @@ def test_core_tool_set_is_the_loop_not_the_catalog():
     core = CORE_TOOL_NAMES
     assert core <= names
     assert core == {
+        "claimidx_init",
         "claimidx_ask",
         "claimidx_claim",
         "claimidx_apply",

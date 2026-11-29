@@ -59,9 +59,27 @@ def loop_key(first_err: str | None, command: str | None, rc: int | None, last_li
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+_WIN_DRIVE = re.compile(r"^([A-Za-z]):([/\\])")
+
+
+def _norm_task_root(cwd: str | None) -> str:
+    raw = cwd or os.getcwd()
+    # Preserve Windows-looking paths on any OS and uppercase the drive letter so
+    # c:\foo and C:\foo share one loop task key.
+    m = _WIN_DRIVE.match(raw)
+    if m:
+        rest = raw[2:].replace("/", "\\")
+        return f"{m.group(1).upper()}:{rest}"
+    root = os.path.abspath(raw)
+    m2 = _WIN_DRIVE.match(root)
+    if m2:
+        root = f"{m2.group(1).upper()}{root[1:]}"
+    return root
+
+
 def loop_task(cwd: str | None = None) -> str:
     """Scope a loop entry: absolute cwd, plus CLAIMIDX_TASK or CLAIMIDX_SESSION when set."""
-    root = os.path.abspath(cwd or os.getcwd())
+    root = _norm_task_root(cwd)
     extra = (os.environ.get("CLAIMIDX_TASK") or os.environ.get("CLAIMIDX_SESSION") or "").strip()
     return f"{root}\n{extra}"[:1000] if extra else root[:1000]
 

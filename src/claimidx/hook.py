@@ -583,12 +583,13 @@ def success_nudge(raw: str, store) -> str | None:
     cmd = ctx.get("command", "")
     if not _same_command(cmd, str(rec.get("command") or "")):
         return None
+    closed_loop = None
     try:
-        from .loopkey import apply_success
+        from .loopkey import apply_success, close_line_visible, format_close_line
 
-        apply_success(store, command=cmd, cwd=ctx.get("cwd") or rec.get("cwd") or None)
+        closed_loop = apply_success(store, command=cmd, cwd=ctx.get("cwd") or rec.get("cwd") or None)
     except Exception:
-        pass
+        closed_loop = None
     body = ctx.get("body", "")
     if _first_err_line(body) and _ERR_LINE.search(body):
         return None  # still failing
@@ -610,6 +611,8 @@ def success_nudge(raw: str, store) -> str | None:
         extra={"nudged": True},
     )
     line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}"
+    if closed_loop and close_line_visible(closed_loop):
+        line = format_close_line(closed_loop) + "\n" + line
     if draft.get("ok"):
         line += f"\n{_record_claim_hint()}   (drafted: fix.k={draft['fix_k']} eval={draft['eval']} proof={str(draft['eval_proof']).lower()})"
     else:

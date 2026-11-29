@@ -244,7 +244,10 @@ def write_java_dependency(root: str, build: str, coordinate: str) -> None:
     with open(path, "rb") as fh:
         raw = fh.read()
     crlf = b"\r\n" in raw
-    text = raw.decode("utf-8").replace("\r\n", "\n")
+    try:
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{build} is not valid UTF-8 ({e}); convert to UTF-8 or apply manually") from e
     if build == "pom.xml":
         out = _pom_add(text, group, artifact, version)
     else:

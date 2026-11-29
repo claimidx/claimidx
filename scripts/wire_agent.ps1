@@ -1,8 +1,8 @@
 # Boot this shell as a ClaimIDX owner. Any agent name, any provider.
 # Usage: . .\scripts\wire_agent.ps1 <name>
-# Example: . .\scripts\wire_agent.ps1 grok
-#          . .\scripts\wire_agent.ps1 claude
-#          . .\scripts\wire_agent.ps1 codex
+# Example: . .\scripts\wire_agent.ps1 dev-agent
+#          . .\scripts\wire_agent.ps1 ci-bot
+#          . .\scripts\wire_agent.ps1 my-agent
 param([string]$Agent = $(if ($env:CLAIMIDX_AGENT) { $env:CLAIMIDX_AGENT } else { "" }))
 if (-not $Agent) { throw "pass an agent name: . .\scripts\wire_agent.ps1 <any-agent>" }
 $slug = ($Agent.ToLower() -replace '[^a-z0-9._-]+', '-').Trim('-')
