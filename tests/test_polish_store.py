@@ -155,13 +155,10 @@ def test_every_subcommand_has_one_line_help():
     names = {n for n, _ in rows}
     assert {"ask", "confirm", "scan", "fail", "reject", "show", "ls", "fp", "stats", "seed", "export", "serve", "whoami", "team", "ingest"} <= names
     assert {"home-pull", "home-ask", "home-push", "home-propose", "token new", "token ls", "proof validate", "identity keygen"} <= names
-    missing = [n for n, h in rows if not (h or "").strip()]
+    visible_rows = [(n, h) for n, h in rows if not (n == "leaderboard" and h is None)]
+    missing = [n for n, h in visible_rows if not (h or "").strip()]
     assert missing == []
-    import argparse
-
-    for name, text in rows:
-        if text == argparse.SUPPRESS:
-            continue
+    for name, text in visible_rows:
         assert text[0].islower(), f"{name}: help must start lowercase: {text!r}"
         assert not text.rstrip().endswith("."), f"{name}: help must not end with a period: {text!r}"
         assert "\n" not in text, f"{name}: help must be one line"

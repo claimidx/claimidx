@@ -154,6 +154,8 @@ def test_cli_help_groups_core_loop_and_hides_leaderboard_stub():
     help_text = cli.build_parser().format_help()
     assert "Core loop:" in help_text
     assert "share-preview" in help_text
+    assert "==SUPPRESS==" not in help_text
+    assert "leaderboard" not in help_text
     assert "not available right now" not in help_text
 
 
