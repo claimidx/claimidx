@@ -119,7 +119,8 @@ def encode_miss(out: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _ask_hits(store: Store, ns: argparse.Namespace, err: str):
+def _ask_query(ns: argparse.Namespace, err: str) -> dict[str, Any]:
+    """The query (class, env, fingerprint) for `err`. No retrieval, nothing logged."""
     cls = getattr(ns, "cls", None) or classify(err)
     eco, rt, dep = ns.eco or "", ns.rt or "", list(ns.dep or [])
     if not eco or not rt:
@@ -130,9 +131,19 @@ def _ask_hits(store: Store, ns: argparse.Namespace, err: str):
         rt = rt or (guess["rt"] if guess["eco"] == (eco or guess["eco"]) else "")
     q: dict[str, Any] = {"err": err, "cls": cls, "eco": eco, "rt": rt, "dep": dep}
     q["fp"] = fingerprint(err=err, cls=cls, eco=eco, rt=rt, dep=dep)
+    return q
+
+
+def _ask_retrieve(store: Store, ns: argparse.Namespace, q: dict[str, Any]):
     from .query import retrieve
 
     hits, candidates = retrieve(store, q, k=getattr(ns, "k", 5) or 5, actor=resolve_owner(getattr(ns, "own", None)))
+    return hits, candidates
+
+
+def _ask_hits(store: Store, ns: argparse.Namespace, err: str):
+    q = _ask_query(ns, err)
+    hits, candidates = _ask_retrieve(store, ns, q)
     return q, hits, candidates
 
 
@@ -333,10 +344,11 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         inferred_dep = deps_from_traceback(ctx.get("body") or raw, ctx.get("cwd") or None, eco_guess)
         if inferred_dep:
             ns.dep = inferred_dep
-    q, hits, candidates = _ask_hits(store, ns, err)
+    q = _ask_query(ns, err)
     prev = last_failure()
     if prev and not prev.get("nudged") and prev.get("fp") == q["fp"] and prev.get("err") == err[:280] and int(time.time()) - int(prev.get("ts") or 0) <= 3:
-        return 0
+        return 0  # the same payload from a second hook (plugin and init both installed): no second ask event either
+    hits, candidates = _ask_retrieve(store, ns, q)
     recalled = None
     try:
         from .localfix import recall_fp
