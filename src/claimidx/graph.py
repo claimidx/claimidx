@@ -93,12 +93,13 @@ class ProofBinding(V2Model):
 
     `confirm --replay` re-hashes the same paths under --cwd; a mismatch is
     `proof-artifact-drift` and does not graduate. `source` says whether the
-    author bound it at ingest (`publish --cwd`) or the first held replay did
-    (trust-on-first-use).
+    author bound it at ingest (`publish --cwd`), the first held replay did
+    (trust-on-first-use), or the local loop guard computed it to tell whether
+    the tree changed between retries (`loop`, used only for that local digest).
     """
 
     artifacts: list[ArtifactDigest] = Field(min_length=1, max_length=64)
-    source: Literal["ingest", "first-replay"] = "ingest"
+    source: Literal["ingest", "first-replay", "loop"] = "ingest"
     # A proof node is content-addressed by its steps, so every claim with the same recipe under the
     # same tree shares this binding. Re-binding for one claim re-binds them all; the gate therefore
     # tolerates a pin's manifest drift with a warning instead of re-binding.
