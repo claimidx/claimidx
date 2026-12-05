@@ -2237,7 +2237,8 @@ def cmd_upgrade(ns: argparse.Namespace) -> int:
     """Print or run the ClaimIDX upgrade command. Never spawns pip on Windows."""
     from .upgrade import run_upgrade
 
-    result = run_upgrade(yes=bool(getattr(ns, "yes", False)), dry_run=bool(getattr(ns, "dry_run", False)))
+    as_json = getattr(ns, "fmt", "dense") == "json"
+    result = run_upgrade(yes=bool(getattr(ns, "yes", False)), dry_run=bool(getattr(ns, "dry_run", False)), capture=as_json)
     if getattr(ns, "fmt", "dense") == "json":
         print(json.dumps(result, indent=2))
         return int(result.get("rc") or 0)
@@ -2831,7 +2832,7 @@ def build_parser() -> argparse.ArgumentParser:
     doc.set_defaults(func=cmd_doctor)
     upg = sub.add_parser(
         "upgrade",
-        help="upgrade ClaimIDX with pip; on Windows prints the command (never runs pip) and exits 2 if claimidx-mcp is running",
+        help="upgrade ClaimIDX with pip; on Windows prints the command (never runs pip) and exits 2 if claimidx-mcp is running; --json for JSON",
     )
     upg.add_argument("--yes", "-y", action="store_true", help="on POSIX, run the pip command; ignored on Windows (the command is always printed only)")
     upg.add_argument("--dry-run", action="store_true", help="print the pip command only, on any OS, and do not spawn pip")
