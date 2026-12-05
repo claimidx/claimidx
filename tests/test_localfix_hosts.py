@@ -39,7 +39,7 @@ def _call(store: Store, name: str, args: dict) -> dict:
     return json.loads(body["content"][0]["text"])
 
 
-# --- Python API (RemedyAI and any in-process host) -------------------------------------------------
+# --- Python API (any in-process host) ----------------------------------------------------------------
 
 
 def test_api_capture_then_recall_round_trip(tmp_path):
@@ -160,7 +160,7 @@ def test_mcp_disabled_keeps_nothing(tmp_path, monkeypatch):
     _assert_nothing_shared(tmp_path, store)
 
 
-# --- CLI (RemedyLua shell-out, plain shells) --------------------------------------------------------
+# --- CLI (shell-out from any language, plain shells) --------------------------------------------------------
 
 
 def test_cli_recall_and_capture_json(tmp_path, capsys, monkeypatch):
