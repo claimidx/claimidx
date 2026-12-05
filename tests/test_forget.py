@@ -92,3 +92,29 @@ def test_forgotten_fix_is_not_reimported_by_private_sync(tmp_path, monkeypatch):
     localfix.forget("dddddddd", store=sb)
     assert privsync.run(sb)["imported"] == 0
     assert localfix.recall_fp(sb, "d" * 40) is None
+
+
+def test_recall_exposes_the_kept_fp_that_forget_matches(tmp_path, capsys):
+    st = Store(tmp_path / "i.sqlite")
+    r = _repo(tmp_path, "r")
+    kept = "4ce6914dacfd" + "0" * 28
+    _keep(st, kept, str(r))
+    got = localfix.recall("E: boom", command="pytest -q", cwd=str(r), store=st)
+    assert got["hit"] and got["match"] == "error"  # a weak match: this failure's own fp differs from the kept fix's
+    assert got["fp"] != kept and got["kept_fp"] == kept and got["fix"]["fp"] == kept
+    miss = localfix.forget(got["fp"][:12], store=st)  # the failure's fp is not a kept fix: say so, and say what is
+    assert miss["reason"] == "none" and miss["kept_total"] == 1 and miss["kept_fps"] == [kept[:12]]
+    assert kept[:12] in miss["hint"] or "kept_fps" in miss["hint"]
+    assert main(["--db", str(tmp_path / "i.sqlite"), "forget", got["kept_fp"][:12].upper(), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["forgotten"][0]["fp"] == kept
+    assert localfix.recall_fp(st, kept) is None
+
+
+def test_forget_on_a_machine_with_nothing_kept_says_why(tmp_path, capsys):
+    db = str(tmp_path / "b.sqlite")
+    assert main(["--db", db, "forget", "--all", "--json"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["reason"] == "none" and out["forgotten"] == [] and out["kept_total"] == 0
+    assert "sync-private run" in out["hint"]
+    assert main(["--db", db, "forget", "4ce6914dacfd"]) == 1
+    assert "no fixes are kept" in capsys.readouterr().err
