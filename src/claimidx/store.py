@@ -1607,6 +1607,23 @@ class Store:
             return None
         return data if isinstance(data, dict) else None
 
+    def iter_drafts(self, prefix: str, *, limit: int = 2000) -> list[dict]:
+        """Local drafts whose id starts with `prefix`, newest first. Read-only."""
+        with self._conn() as con:
+            rows = con.execute(
+                "SELECT json FROM drafts WHERE substr(id, 1, ?) = ? ORDER BY ts DESC LIMIT ?",
+                (len(prefix), prefix, int(limit)),
+            ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            try:
+                data = json.loads(row["json"])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                out.append(data)
+        return out
+
     def delete_draft(self, draft_id: str) -> bool:
         with self._conn() as con:
             cur = con.execute("DELETE FROM drafts WHERE id=?", (draft_id,))

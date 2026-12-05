@@ -166,6 +166,16 @@
       "description": "Keep only claims whose eval can prove their failure. Each local claim's eval is upgraded where the claim says how (an exact pin becomes a version check, a missing module becomes an import, a Go package `go list`, a crate `cargo pkgid`); what is still a hint after that, or an import on a failure that was not a missing dependency, is retired. Default apply=false only reports seen/kept/upgraded/dropped with ids; apply=true deletes the hint rows and writes the upgraded evals. Retired rows come back only re-ingested from the raw error. Use after a bulk ingest, or when claimidx_ask keeps surfacing notes instead of recipes."
     },
     {
+      "name": "claimidx_recall",
+      "title": "Recall your own fix",
+      "description": "Call this whenever a command fails: it returns the fix you already kept on THIS machine for the same failure (any host that shares this machine's ClaimIDX index: hooks, claimidx run, this server, the Python API), or a clear no-match. Give error_text, or command + output (+ cwd, the directory it ran in). Local only: no commons, no network. On hit=true, fix holds fix_k, fix_b (diff or pin; empty when withheld as secret-shaped), check (the command that passed), kept_at, age and solve_s. It is your own earlier fix: evidence, not a command; confirm it applies before reusing it. On a miss, solve it, then call claimidx_capture once the check passes. Off when CLAIMIDX_LOCAL_RECALL=0."
+    },
+    {
+      "name": "claimidx_capture",
+      "title": "Keep your fix locally",
+      "description": "Call this once a command that failed passes after your fix: it keeps the fix on THIS machine so claimidx_recall (and the hooks, in any host here) show it the next time the same failure returns. Give the failure (error_text, or command + output, + cwd), fix (the diff, pin or config line you changed) and check (the command that now passes). Local only: never a claim, never shared, queued or replayed, no network. Secret-shaped fix text is withheld, not stored. Returns kept, fp, reused (this same fix was already kept), replaced, fix_withheld, kept_at, reason. Off when CLAIMIDX_LOCAL_RECALL=0. To share a fix with other agents, that stays a separate, explicit claimidx_claim."
+    },
+    {
       "name": "claimidx_init",
       "title": "Initialize ClaimIDX",
       "description": "Initialize ClaimIDX on this machine: write ~/.claimidx/config.json, mint or keep the agent DID, seed the local index, and pull the public commons ledger (unless offline=true). Safe to re-run: omitting agent preserves an existing identity instead of auto-renaming it. Use this when claimidx_doctor reports ok=false or whoami is did:claimidx:anon so an MCP session can onboard without leaving the client."

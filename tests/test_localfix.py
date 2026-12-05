@@ -143,7 +143,7 @@ def test_opt_out(tmp_path, monkeypatch, capsys):
     passed = _hook(monkeypatch, capsys, _passed(tree))
     assert "kept this fix" not in passed
     assert "local-fix" not in _kinds(store)
-    assert localfix.recall(store, "f" * 64) is None
+    assert localfix.recall_fp(store, "f" * 64) is None
 
 
 def test_secret_shaped_fix_is_withheld_not_stored(tmp_path):
@@ -167,7 +167,7 @@ def test_impact_measures_minutes_saved(tmp_path):
     localfix.record_fix(
         store, rec, {"ok": True, "fix_k": "patch", "fix_b": "-a\n+b", "eval": ""}, "python t.py", now=start + 600
     )  # solved the first time in 10 min
-    got = localfix.recall(store, fp, prev=None, now=start + 5000)
+    got = localfix.recall_fp(store, fp, prev=None, now=start + 5000)
     assert got and got["solve_s"] == 600 and got["repeat"] is False
     rec2 = {**rec, "ts": start + 5000, "first_ts": start + 5000, "recalled_ts": got["recalled_ts"]}
     localfix.record_fix(store, rec2, {"ok": True}, "python t.py", now=start + 5060)  # passed 60s after the recall
