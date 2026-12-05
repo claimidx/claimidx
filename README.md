@@ -89,6 +89,17 @@ claimidx claim --yes --share-yes
 
 You do not need the commons to get value on day one. When a command that failed passes, the hook (or `claimidx run`) keeps that fix on this machine, keyed by the failure's fingerprint. The next time the same failure shows up, the agent is told it already solved this, with the diff or pin that worked and the check to run. If the fingerprint misses but the same error text was fixed in this repo, that is labeled a weaker match (same error text, not the same fingerprint). A kept fix is not a claim: it is never replayed, shared, or queued, and it stays in the local index. `claimidx impact` counts a recall only when a later pass follows, once per failure episode, and estimates minutes saved from those episodes (the time the first solve took, minus the time from recall to pass; an estimate, not a measurement). `CLAIMIDX_LOCAL_RECALL=0` turns it off. Sharing is unchanged: `claim --yes --share-yes`, nothing else.
 
+**Private sync between your own machines (opt-in, off by default).** To see a fix kept on one of your machines when the same failure shows up on another, turn on private sync on each machine. It copies only kept local fixes, end-to-end encrypted, through a folder you already sync (Syncthing, a cloud drive, a network share). It never touches the public commons, never creates a claim, and never uses the network itself.
+
+```bash
+claimidx sync-private init --folder ~/Sync/claimidx --machine desk     # first machine: prints a join code once (a secret)
+claimidx sync-private join - --folder ~/Sync/claimidx --machine hub    # each other machine: paste the code on stdin
+claimidx sync-private preview                                          # exactly what would be sent
+claimidx sync-private run                                              # send yours, receive theirs
+```
+
+The folder only holds AES-256-GCM ciphertext under opaque file names; a file that fails to decrypt or authenticate is ignored. Absolute paths never travel (only the directory name), secret-shaped fix text is not sent or accepted, and a repo with a `.claimidx-nosync` file at its root is skipped. A recall of a synced fix names the machine it came from. `claimidx sync-private rotate` issues a new key (other machines join again); `claimidx sync-private off` turns it off on that machine and forgets the key, and your local fixes stay.
+
 Every host on one machine reads and writes the same local index (`~/.claimidx/index.sqlite`, or `$CLAIMIDX_DB`), so a fix kept in one comes back in another:
 
 | Host | How it keeps and recalls |

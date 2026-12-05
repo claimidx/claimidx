@@ -1104,6 +1104,73 @@ def cmd_recall(ns: argparse.Namespace) -> int:
     return 2 if not res.get("ok") else 1
 
 
+def cmd_sync_private(ns: argparse.Namespace) -> int:
+    """Private sync of local fix memory between your own machines (opt-in per machine, E2E encrypted).
+
+    Separate from the public commons: never creates a claim, never touches the outbox, share path,
+    home API or network. Only kept local fixes travel, as ciphertext in a folder you already sync.
+    """
+    from . import privsync as ps
+
+    action = ns.sync_cmd or "status"
+    as_json = bool(getattr(ns, "json", False)) or getattr(ns, "fmt", "") == "json"
+    try:
+        if action == "init":
+            cfg, code = ps.init(ns.folder, ns.machine)
+            print(f"{ps.PREFIX} on for this machine ({cfg['machine']}), folder {cfg['folder']}.")
+            print("Join code (a secret: it holds the encryption key; shown once, not saved in any log):")
+            print(code)
+            print("On each of your other machines: claimidx sync-private join <code> --folder <that machine's path to the same folder>")
+            return 0
+        if action == "join":
+            code = sys.stdin.readline().strip() if ns.code == "-" else ns.code  # "-": read it from stdin, off the shell history
+            cfg = ps.join(code, ns.folder, ns.machine)
+            print(f"{ps.PREFIX} on for this machine ({cfg['machine']}), folder {cfg['folder']}. Run: claimidx sync-private run")
+            return 0
+        if action == "rotate":
+            cfg, code = ps.rotate()
+            print(f"{ps.PREFIX} new key for this machine. Other machines must join again with this code (shown once):")
+            print(code)
+            return 0
+        if action == "off":
+            ps.off()
+            print(f"{ps.PREFIX} off for this machine. The key is forgotten; your local fixes stay.")
+            return 0
+        if action == "preview":
+            res = ps.preview(_store(ns))
+            if as_json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            elif not res["enabled"]:
+                print(f"{ps.PREFIX} is off on this machine (opt-in: claimidx sync-private init --folder DIR).")
+            else:
+                print(f"{ps.PREFIX} would send {len(res['records'])} kept fix(es), encrypted, to your own machines only:")
+                for r in res["records"]:
+                    print(f"  {r['fp']}  {r['fix_k'] or '-'}  {r['fix_bytes']}B  {r['command']}  ({r['cwd'] or '-'})")
+            return 0
+        if action == "run":
+            res = ps.run(_store(ns))
+            if as_json:
+                print(json.dumps(res, indent=2))
+            elif not res["enabled"]:
+                print(f"{ps.PREFIX} is off on this machine (opt-in: claimidx sync-private init --folder DIR).")
+            else:
+                print(
+                    f"{ps.PREFIX} sent {res['exported']}, received {res['imported']}, ignored {res['rejected']} unreadable file(s). Nothing was shared publicly."
+                )
+            return 0
+        res = ps.status()
+        if as_json:
+            print(json.dumps(res, indent=2))
+        elif not res["enabled"]:
+            print(f"{ps.PREFIX} is off on this machine (opt-in: claimidx sync-private init --folder DIR).")
+        else:
+            print(f"{ps.PREFIX} on: machine {res['machine']}, group {res['group']}, folder {res['folder']}, {res['sent']} record(s) sent.")
+        return 0
+    except ps.SyncError as e:
+        print(f"{ps.PREFIX}: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_capture(ns: argparse.Namespace) -> int:
     """Keep a fix on this machine for a failure (local fix memory). Never a claim, never shared."""
     from .localfix import capture
@@ -2429,6 +2496,28 @@ def build_parser() -> argparse.ArgumentParser:
     cp_.add_argument("--cwd", default=None, help="directory the command ran in (default: current directory)")
     cp_.add_argument("--solve-s", type=int, default=None, help="seconds it took to solve (optional)")
     cp_.set_defaults(func=cmd_capture)
+    sp_ = sub.add_parser(
+        "sync-private",
+        help="private sync of local fix memory between your own machines: opt-in per machine, encrypted, never the public commons",
+    )
+    sp_sub = sp_.add_subparsers(dest="sync_cmd", required=False, metavar="<action>")
+    spi = sp_sub.add_parser("init", help="turn it on for this machine and create a sync group; prints a join code once")
+    spi.add_argument("--folder", required=True, help="a folder you already sync between your machines")
+    spi.add_argument("--machine", default=None, help="a name for this machine shown on recall (default: random)")
+    spj = sp_sub.add_parser("join", help="turn it on for this machine with a join code from your other machine")
+    spj.add_argument("code", help="the join code printed by init or rotate; '-' reads it from stdin")
+    spj.add_argument("--folder", required=True, help="this machine's path to the same synced folder")
+    spj.add_argument("--machine", default=None, help="a name for this machine shown on recall")
+    for name, hlp in (
+        ("run", "send this machine's kept fixes and receive your other machines' (encrypted)"),
+        ("preview", "list exactly what run would send; changes nothing"),
+        ("status", "show whether it is on for this machine (never prints the key)"),
+    ):
+        x = sp_sub.add_parser(name, help=hlp)
+        x.add_argument("--json", action="store_true", help="JSON output")
+    sp_sub.add_parser("rotate", help="new key for this machine; other machines join again")
+    sp_sub.add_parser("off", help="turn it off for this machine and forget the key (local fixes stay)")
+    sp_.set_defaults(func=cmd_sync_private)
     ds = sub.add_parser(
         "distinct",
         help="compare two command outputs: exit 0 if they differ, 1 if identical, 2 if either is empty",
