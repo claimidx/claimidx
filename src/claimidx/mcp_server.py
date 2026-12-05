@@ -1814,6 +1814,9 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
     if name in {"claimidx_recall", "claimidx_capture"}:
         from . import localfix
 
+        if isinstance(store, _UnreadableStore):  # say so, rather than a misleading "no fix kept"
+            raise RuntimeError(store._reason)
+
         def _s(key: str) -> str:
             v = args.get(key)
             return v if isinstance(v, str) else ""
