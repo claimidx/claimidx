@@ -2085,11 +2085,25 @@ def _read_message(inp=None) -> tuple[dict | None, bool]:
         return {}, False
 
 
+class _UnreadableStore:
+    """Stand-in when the local index cannot be opened: every use raises with the reason."""
+
+    def __init__(self, reason: str):
+        self._reason = reason
+
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeError(self._reason)
+
+
 def main() -> None:
     from .perms import secure_home
 
     secure_home()  # tighten an older ~/.claimidx (dir 0700, files 0600) before anything is written
-    store = Store(os.environ.get("CLAIMIDX_DB") or None)
+    store: Any
+    try:
+        store = Store(os.environ.get("CLAIMIDX_DB") or None)
+    except Exception as e:  # stay up and say why on every tool call, instead of dying at launch
+        store = _UnreadableStore(f"local index unreadable ({type(e).__name__}: {e}); run claimidx doctor")
     framed = False
     while True:
         msg, used_frame = _read_message()

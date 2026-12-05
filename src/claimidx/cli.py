@@ -1089,12 +1089,28 @@ def _stdin_text() -> str:
         return ""
 
 
+def _local_store_or_error(ns: argparse.Namespace) -> tuple[Store | None, int]:
+    """Store for the local fix memory commands, or (None, 2) after printing an error result (rc 2)."""
+    try:
+        return _store(ns), 0
+    except Exception as e:
+        res = {"ok": False, "reason": "error", "error": f"local index unavailable: {type(e).__name__}"}
+        if getattr(ns, "fmt", "dense") == "json":
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"claimidx: local index unavailable ({type(e).__name__}: {e}). See: claimidx doctor", file=sys.stderr)
+        return None, 2
+
+
 def cmd_recall(ns: argparse.Namespace) -> int:
     """Local fix memory lookup: the fix you kept on this machine for this failure. 0 hit, 1 none, 2 bad input."""
     from .localfix import recall
 
+    st, bad = _local_store_or_error(ns)
+    if st is None:
+        return bad
     text = (ns.error or "").strip() or _stdin_text()
-    res = recall(text or None, command=ns.command or "", cwd=ns.cwd, store=_store(ns))
+    res = recall(text or None, command=ns.command or "", cwd=ns.cwd, store=st)
     if getattr(ns, "fmt", "dense") == "json":
         print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
@@ -1175,7 +1191,10 @@ def cmd_forget(ns: argparse.Namespace) -> int:
     """Remove kept fixes from this machine's local fix memory and their impact rows. 0 removed, 1 none, 2 bad input."""
     from .localfix import forget
 
-    res = forget(ns.fingerprint or None, all_fixes=bool(ns.all), repo=ns.repo, store=_store(ns))
+    st, bad = _local_store_or_error(ns)
+    if st is None:
+        return bad
+    res = forget(ns.fingerprint or None, all_fixes=bool(ns.all), repo=ns.repo, store=st)
     if getattr(ns, "fmt", "dense") == "json":
         print(json.dumps(res, indent=2, ensure_ascii=False))
     elif not res.get("ok"):
@@ -1202,6 +1221,9 @@ def cmd_capture(ns: argparse.Namespace) -> int:
         except OSError as e:
             print(f"claimidx capture: cannot read --fix-file: {e}", file=sys.stderr)
             return 2
+    st, bad = _local_store_or_error(ns)
+    if st is None:
+        return bad
     text = (ns.error or "").strip() or _stdin_text()
     res = capture(
         text or None,
@@ -1211,7 +1233,7 @@ def cmd_capture(ns: argparse.Namespace) -> int:
         check=ns.check or "",
         cwd=ns.cwd,
         solve_s=ns.solve_s,
-        store=_store(ns),
+        store=st,
     )
     if getattr(ns, "fmt", "dense") == "json":
         print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -1241,9 +1263,14 @@ def cmd_run(ns: argparse.Namespace) -> int:
     timeout = getattr(ns, "timeout", None)
     raw = bool(getattr(ns, "raw", False)) or run_raw_requested()
     force = bool(getattr(ns, "force_retry", False))
-    store = _store(ns)
-    cmd = redact_credentials(shlex_join(argv))
     cwd = ns.cwd or os.getcwd()
+    try:
+        store = _store(ns)
+    except Exception as e:  # an unreadable index must never stop the user's command from running
+        print(f"CLAIMIDX local index unreadable ({type(e).__name__}: {e}); ran without ClaimIDX. See: claimidx doctor", file=sys.stderr)
+        rc, _output = run_command(argv, cwd=cwd, timeout=timeout, raw=raw)
+        return rc
+    cmd = redact_credentials(shlex_join(argv))
     if not force:
         blocked = refuse_entry(store, command=cmd, cwd=cwd)
         if blocked:
@@ -1977,7 +2004,17 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
     from .home import DEFAULT_LEDGER, api_url, ledger_url
     from .sandbox import replay
 
-    store = _store(ns)
+    try:
+        store = _store(ns)
+    except Exception as e:
+        path = _db_path(ns)
+        hint = f"move {path} aside (for example to {path}.corrupt) and run claimidx init to re-seed; local fixes kept in it are lost unless you recover them with sqlite3 '.recover'"
+        res = {"ok": False, "checks": [{"name": "index", "ok": False, "detail": f"{type(e).__name__}: {e}"}], "index_error": str(e), "recovery": hint}
+        if ns.fmt == "json":
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"index: unreadable ({type(e).__name__}: {e})\nrecovery: {hint}")
+        return 1
     me = whoami(getattr(ns, "own", None))
     checks = []
 
@@ -2939,6 +2976,12 @@ def main(argv: list[str] | None = None) -> int:
                 _ACTIVE_SCRATCH = prev_scratch
                 shutil.rmtree(d, ignore_errors=True)
         # --local is handled by the command itself (a durable keep-local mark), never by flipping the share switch.
+        if ns.func is cmd_hook:
+            try:
+                return int(ns.func(ns))
+            except Exception as e:  # a hook must never fail the host: report once on stderr, exit 0
+                print(f"claimidx hook: {type(e).__name__}: {e}", file=sys.stderr)
+                return 0
         return int(ns.func(ns))
     except BrokenPipeError:
         return 0

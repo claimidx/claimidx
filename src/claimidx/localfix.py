@@ -13,6 +13,7 @@ Usefulness is measured locally in the event log (``local-fix``, ``local-recall``
 from __future__ import annotations
 
 import os
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +58,15 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
     solve_s = max(0, int(now - started))
     draft = draft if isinstance(draft, dict) and draft.get("ok") else {}
     fix_b = str(draft.get("fix_b") or "")
+    fix_k = str(draft.get("fix_k") or "")
+    inferred = str((draft.get("inferred") or {}).get("fix_b") or "") if isinstance(draft.get("inferred"), dict) else ""
+    guessed_pin = inferred.startswith("pin for claimed target") and "installed" not in inferred
+    if not fix_b.strip() or guessed_pin:
+        # The claim draft only sees unstaged edits to tracked files. Locally, a fix may be a new file,
+        # a staged change or a rename; keep that instead of nothing or an uninstalled-pin guess.
+        local = local_tree_diff(str(rec.get("cwd") or ""))
+        if local:
+            fix_b, fix_k = local, "patch"
     withheld = False
     try:
         reject_secrets(fix_b)  # on the raw text: redacting first can leave the value behind
@@ -78,7 +88,7 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
         "err": redact(str(rec.get("err") or ""))[:280],
         "command": redact_credentials(command or str(rec.get("command") or ""))[:400],
         "cwd": str(rec.get("cwd") or ""),
-        "fix_k": str(draft.get("fix_k") or ""),
+        "fix_k": fix_k,
         "fix_b": fix_b[:_FIX_CAP],
         "fix_withheld": withheld,
         "eval": str(draft.get("eval") or ""),
@@ -91,6 +101,56 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
         return None
     _log(store, "local-fix", fp, {"solve_s": solve_s, "has_fix": bool(fix_b)})
     return payload
+
+
+_UNTRACKED_MAX_FILES = 5
+_UNTRACKED_MAX_BYTES = 4000
+
+
+def local_tree_diff(cwd: str) -> str:
+    """Staged + unstaged changes against HEAD (renames found), plus new untracked, non-ignored text files.
+
+    Local fix memory only (never a claim). Bounded; empty when not a git tree or nothing changed.
+    Secret-shaped paths are excluded the same way the claim draft excludes them.
+    """
+    if not cwd or not os.path.isdir(cwd):
+        return ""
+    import subprocess
+
+    from .claim import _DIFF_EXCLUDE
+    from .loopkey import _noise
+    from .security import strip_control
+
+    def git(*args: str) -> str:
+        try:
+            out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else ""
+
+    if not git("rev-parse", "HEAD").strip():
+        return ""
+    parts: list[str] = []
+    tracked = git("diff", "HEAD", "--no-color", "--find-renames", "--", ".", *_DIFF_EXCLUDE)
+    if tracked.strip():
+        parts.append(tracked.strip())
+    names = [n for n in git("ls-files", "--others", "--exclude-standard", "-z", "--", ".", *_DIFF_EXCLUDE).split("\0") if n and not _noise(n)]
+    for rel in sorted(names)[:_UNTRACKED_MAX_FILES]:
+        path = os.path.join(cwd, rel)
+        try:
+            raw = Path(path).read_bytes()[: _UNTRACKED_MAX_BYTES + 1]
+        except OSError:
+            continue
+        if b"\0" in raw:
+            parts.append(f"new file {rel} (binary, {os.path.getsize(path)} bytes)")
+            continue
+        text = raw[:_UNTRACKED_MAX_BYTES].decode("utf-8", "replace")
+        body = "\n".join("+" + ln for ln in text.splitlines())
+        more = " …" if len(raw) > _UNTRACKED_MAX_BYTES else ""
+        parts.append(f"new file {rel}\n{body}{more}")
+    if len(names) > _UNTRACKED_MAX_FILES:
+        parts.append(f"(+{len(names) - _UNTRACKED_MAX_FILES} more new files)")
+    return strip_control("\n".join(parts))
 
 
 def _pass_detail(prior: dict[str, Any], rec: dict[str, Any], now: float) -> dict[str, Any]:
@@ -145,6 +205,18 @@ def work_root(cwd: str | None) -> str:
     return start
 
 
+def _abs_any(path: str) -> bool:
+    """Absolute on this OS, or a Windows drive/UNC path seen from any OS."""
+    import ntpath
+
+    return bool(path) and (os.path.isabs(path) or ntpath.isabs(path))
+
+
+def _base_any(path: str) -> str:
+    """Last path component for POSIX or Windows separators, whatever OS this runs on."""
+    return re.split(r"[\\/]", str(path or "").rstrip("/\\"))[-1]
+
+
 def same_repo(cwd_a: str | None, cwd_b: str | None) -> bool:
     """True when both paths are in the same git repo, or (if neither is in a repo) the same task root."""
     if not cwd_a or not cwd_b:
@@ -174,7 +246,12 @@ def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict
     except Exception:
         return None, ""
     for row in rows:
-        if row.get("kind") == KIND and _same_error(str(row.get("err") or ""), err) and same_repo(cwd, str(row.get("cwd") or "") or None):
+        row_cwd = str(row.get("cwd") or "")
+        if row.get("synced") or not _abs_any(row_cwd):
+            # A privately synced fix (or any record without an absolute path) has no repo on this
+            # machine to compare: only a fingerprint match may recall it, never the weaker error text.
+            continue
+        if row.get("kind") == KIND and _same_error(str(row.get("err") or ""), err) and same_repo(cwd, row_cwd):
             return row, "error"
     return None, ""
 
@@ -216,7 +293,7 @@ def _age(ts_iso: str, now: float) -> str:
 def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
     """The line an agent sees. Evidence from this machine's own history, never an instruction."""
     now = time.time() if now is None else now
-    where = os.path.basename(str(r.get("cwd") or "").rstrip("/\\")) or "this machine"
+    where = _base_any(str(r.get("cwd") or "")) or "this machine"
     mins = max(1, round(int(r.get("solve_s") or 0) / 60)) if r.get("solve_s") else 0
     took = f"; it took ~{mins} min to solve then" if mins else ""
     origin = str(r.get("origin") or "").strip()
@@ -553,7 +630,7 @@ def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str
         fp = str(row["fp"])
         if fpq and not fp.startswith(fpq):
             continue
-        if repo and not same_repo(repo, str(row.get("cwd") or "") or None):
+        if repo and not (_abs_any(str(row.get("cwd") or "")) and same_repo(repo, str(row.get("cwd") or ""))):
             continue
         picked.append(row)
     now = _iso()
