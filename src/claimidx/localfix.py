@@ -12,6 +12,7 @@ Usefulness is measured locally in the event log (``local-fix``, ``local-recall``
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -322,6 +323,59 @@ def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: di
         _log(store, "local-recall", str(data.get("fp") or fp), {"solve_s": int(data.get("solve_s") or 0), "via": via})
     strength = "weak" if via == "error" else "exact"
     return {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+
+
+REPEAT_NOTE = (
+    "CLAIMIDX same failure as the fix recalled earlier in this episode (not repeated here; `claimidx recall --json` shows it again). Local only, never shared."
+)
+
+
+def debug_enabled() -> bool:
+    return (os.environ.get("CLAIMIDX_DEBUG") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def debug_lookup(store, fp: str, err: str, cwd: str | None, prev: dict[str, Any] | None, recalled: dict[str, Any] | None) -> str:
+    """One line for CLAIMIDX_DEBUG: every key the local recall lookup used and why it did or did not hit. Never raises."""
+    try:
+        from .loopkey import canon_path
+
+        root = work_root(cwd) if cwd else ""
+        kept = []
+        for row in store.iter_drafts(_ID_PREFIX, limit=50):
+            if row.get("kind") != KIND:
+                continue
+            rc = str(row.get("cwd") or "")
+            kept.append(
+                {
+                    "fp": str(row.get("fp") or "")[:12],
+                    "cwd": rc,
+                    "canon": canon_path(rc) if rc else "",
+                    "same_repo": bool(rc and cwd and same_repo(cwd, rc)),
+                    "same_error": _same_error(str(row.get("err") or ""), err),
+                    "synced": bool(row.get("synced")),
+                }
+            )
+        info = {
+            "enabled": enabled(),
+            "fp": fp[:12],
+            "cwd": cwd,
+            "canon_cwd": canon_path(cwd) if cwd else "",
+            "repo_root": canon_path(root) if root else "",
+            "exact_record": bool(store.get_draft(_rid(fp))) if fp else False,
+            "result": (recalled or {}).get("match") or "none",
+            "repeat": bool((recalled or {}).get("repeat")),
+            "prev": {
+                "fp": str((prev or {}).get("fp") or "")[:12],
+                "nudged": bool((prev or {}).get("nudged")),
+                "recalled_ts": (prev or {}).get("recalled_ts"),
+            }
+            if prev
+            else None,
+            "kept": kept,
+        }
+        return "CLAIMIDX debug recall: " + json.dumps(info, ensure_ascii=False)
+    except Exception as e:
+        return f"CLAIMIDX debug recall: unavailable ({type(e).__name__})"
 
 
 def _age(ts_iso: str, now: float) -> str:
