@@ -109,10 +109,66 @@ def is_unkeyable_timeout(rc: int, output: str | None, err: str | None) -> bool:
     return bool(last and _TIMEOUT_TAIL.search(last) and not (err or "").strip())
 
 
+_TREE_MAX_FILES = 500  # changed + untracked paths hashed by content; beyond this only the count counts
+_TREE_MAX_BYTES = 2 * 1024 * 1024  # a bigger file contributes its size and mtime, not its bytes
+# Build and cache output a failing run writes by itself, even in a repo with no .gitignore. Counting it
+# would make an unchanged retry look like a changed tree and the loop guard would never stop.
+_NOISE_DIRS = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+        ".nox",
+        ".venv",
+        "venv",
+        "node_modules",
+        ".gradle",
+        ".next",
+        ".cache",
+        "target",
+        "build",
+        "dist",
+        ".eggs",
+        "coverage",
+        ".coverage",
+    }
+)
+_NOISE_SUFFIXES = (
+    ".pyc",
+    ".pyo",
+    ".log",
+    ".tmp",
+    ".swp",
+    ".o",
+    ".class",
+    ".sqlite",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite-journal",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+)
+
+
+def _noise(rel: str) -> bool:
+    parts = rel.replace("\\", "/").split("/")
+    return any(p in _NOISE_DIRS or p.endswith(".egg-info") for p in parts[:-1]) or parts[-1].endswith(_NOISE_SUFFIXES) or parts[-1] in _NOISE_DIRS
+
+
 def artifact_digest(command: str | None, cwd: str | None) -> str:
-    """Tree digest for reset/close: binding hashes when present, else git HEAD + diff --stat."""
+    """Tree digest for reset/close: the recipe binding's hashes plus the git working tree.
+
+    The git part covers HEAD, tracked edits, deletes and renames, and untracked files that are not
+    ignored (``git status --untracked-files=all``), each hashed by content within size and count
+    bounds. So a fix that only creates a new file still counts as a changed tree.
+    """
     if not cwd:
         return ""
+    bound = ""
     try:
         from .binding import compute_binding
 
@@ -121,36 +177,59 @@ def artifact_digest(command: str | None, cwd: str | None) -> str:
             arts = getattr(binding, "artifacts", None) or []
             if arts:
                 parts = [f"{a.path}:{a.hex}" for a in arts]
-                return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+                bound = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
     except Exception:
-        pass
-    return _git_artifact(cwd)
+        bound = ""
+    tree = _git_artifact(cwd)
+    if bound and tree:
+        return hashlib.sha256(f"{bound}|{tree}".encode()).hexdigest()
+    return bound or tree
+
+
+def _git(cwd: str, *args: str) -> subprocess.CompletedProcess[bytes] | None:
+    try:
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=3, check=False)
+    except Exception:
+        return None
+
+
+def _file_token(path: str) -> str:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return "missing"
+    if not os.path.isfile(path):
+        return f"nonfile:{st.st_mode}"
+    if st.st_size > _TREE_MAX_BYTES:
+        return f"big:{st.st_size}:{st.st_mtime_ns}"
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+    except OSError:
+        return "unreadable"
+    return h.hexdigest()
 
 
 def _git_artifact(cwd: str) -> str:
     try:
-        head = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=False,
-        )
-        if head.returncode != 0:
+        head = _git(cwd, "rev-parse", "HEAD")
+        if head is None or head.returncode != 0:
             return ""
-        diff = subprocess.run(
-            ["git", "-C", cwd, "diff", "--stat", "HEAD"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=False,
-        )
-        blob = (head.stdout or "") + "\n" + (diff.stdout or "")
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+        top = _git(cwd, "rev-parse", "--show-toplevel")
+        root = (top.stdout.decode("utf-8", "replace").strip() if top is not None and top.returncode == 0 else "") or cwd
+        status = _git(cwd, "-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+        h = hashlib.sha256(head.stdout.strip() + b"\n")
+        if status is None or status.returncode != 0:
+            return h.hexdigest()
+        entries = sorted(e for e in status.stdout.split(b"\0") if len(e) > 3 and not (e[:2] == b"??" and _noise(os.fsdecode(e[3:]))))
+        h.update(f"n={len(entries)}\n".encode())
+        for raw in entries[:_TREE_MAX_FILES]:
+            code, rel = raw[:2], raw[3:]
+            h.update(code + b" " + rel + b" ")
+            h.update(_file_token(os.path.join(root, os.fsdecode(rel))).encode() + b"\n")
+        return h.hexdigest()
     except Exception:
         return ""
 
