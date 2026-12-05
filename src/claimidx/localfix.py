@@ -659,6 +659,8 @@ def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str
     fpq = str(fingerprint or "").strip().lower()
     if not (fpq or all_fixes or repo):
         return {**base, "ok": False, "reason": "bad-input", "error": "give a fingerprint, --repo PATH or --all"}
+    if sum(map(bool, (fpq, all_fixes, repo))) > 1:
+        return {**base, "ok": False, "reason": "bad-input", "error": "pick one of a fingerprint, --repo PATH or --all"}
     if fpq and (len(fpq) < 8 or not all(c in "0123456789abcdef" for c in fpq)):
         return {**base, "ok": False, "reason": "bad-input", "error": "fingerprint must be hex, at least 8 characters"}
     try:
