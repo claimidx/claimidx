@@ -82,3 +82,7 @@ end
 ```
 
 Piping the error through a file avoids quoting issues with quotes and newlines in error text.
+
+## Private sync between your own machines
+
+Local fix memory is per machine. To carry kept fixes between machines you own, turn on private sync on each one: `claimidx sync-private init --folder DIR` on the first (it prints a join code once), then `claimidx sync-private join - --folder DIR` on each other machine, and `claimidx sync-private run` to send and receive. It is off by default, opt-in per machine, end-to-end encrypted, and separate from the public commons: synced records stay local fixes, never claims. The same `recall(...)` call then returns a synced fix, with `origin` set to the machine name it came from.

@@ -219,6 +219,9 @@ def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
     where = os.path.basename(str(r.get("cwd") or "").rstrip("/\\")) or "this machine"
     mins = max(1, round(int(r.get("solve_s") or 0) / 60)) if r.get("solve_s") else 0
     took = f"; it took ~{mins} min to solve then" if mins else ""
+    origin = str(r.get("origin") or "").strip()
+    if origin:
+        where = f"{where} on your machine {origin}"  # a privately synced fix: say which of your machines kept it
     when = f"({_age(str(r.get('ts') or ''), now)}, in {where}{took})"
     if r.get("match") == "error" or r.get("strength") == "weak":
         lines = [f"CLAIMIDX similar error you fixed before (weaker match: same error text, not same fingerprint) {when}. Local only, never shared."]
