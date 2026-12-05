@@ -13,12 +13,12 @@ from claimidx.loopkey import canon_path, loop_key, loop_task
 from claimidx.store import Store
 
 VARIANTS = [
-    r"c:\users\administrator\proj",
-    r"C:\Users\Administrator\proj",
-    "C:/Users/Administrator/proj",
-    "c:/USERS/administrator/proj/",
-    r"C:\Users\Administrator\proj\\",
-    r"C:\Users\Administrator\other\..\proj",
+    r"c:\users\dev\proj",
+    r"C:\Users\dev\proj",
+    "C:/Users/dev/proj",
+    "c:/USERS/dev/proj/",
+    r"C:\Users\dev\proj\\",
+    r"C:\Users\dev\other\..\proj",
 ]
 
 
@@ -31,8 +31,8 @@ def _no_task_env(monkeypatch):
 def test_every_spelling_of_a_windows_cwd_is_one_task():
     assert len({loop_task(v) for v in VARIANTS}) == 1
     assert len({canon_path(v) for v in VARIANTS}) == 1
-    assert loop_task(r"C:\Users\Administrator\proj") != loop_task(r"C:\Users\Administrator\proj2")
-    assert loop_task(r"D:\Users\Administrator\proj") != loop_task(r"C:\Users\Administrator\proj")
+    assert loop_task(r"C:\Users\dev\proj") != loop_task(r"C:\Users\dev\proj2")
+    assert loop_task(r"D:\Users\dev\proj") != loop_task(r"C:\Users\dev\proj")
 
 
 def test_the_try_counter_does_not_reset_when_the_cwd_case_changes(tmp_path: Path):
@@ -58,12 +58,12 @@ def test_on_windows_the_path_is_resolved_then_case_folded(monkeypatch):
         name="nt",
         path=types.SimpleNamespace(**{k: getattr(os.path, k) for k in dir(os.path) if not k.startswith("__")}),
         environ=os.environ,
-        getcwd=lambda: r"C:\Users\Administrator\proj",
+        getcwd=lambda: r"C:\Users\dev\proj",
     )
     shim.path.realpath = lambda p: p.replace("PROGRA~1", "Program Files")
     monkeypatch.setattr(loopkey, "os", shim)
     assert canon_path(r"c:\PROGRA~1\App") == canon_path(r"C:\program files\app")
-    assert loop_task(None) == loop_task(r"c:\USERS\administrator\PROJ")  # the process cwd, as COO's lower-case run
+    assert loop_task(None) == loop_task(r"c:\USERS\dev\PROJ")  # the process cwd, as COO's lower-case run
     assert canon_path("c:\\") == "c:\\"
     assert canon_path(r"\\Server\Share\Dir") == canon_path(r"\\SERVER\share\dir")
 
