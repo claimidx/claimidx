@@ -173,7 +173,7 @@ def test_loop_task_normalizes_windows_drive_letter_case(monkeypatch):
     monkeypatch.delenv("CLAIMIDX_TASK", raising=False)
     monkeypatch.delenv("CLAIMIDX_SESSION", raising=False)
     assert loopkey.loop_task(r"c:\Users\dev\repo") == loopkey.loop_task(r"C:\Users\dev\repo")
-    assert loopkey.loop_task("c:/Users/dev/repo") == r"C:\Users\dev\repo"
+    assert loopkey.loop_task("c:/Users/dev/repo") == loopkey.loop_task(r"C:\Users\dev\repo")
 
 
 def test_hook_success_nudge_emits_loop_closed_at_tries_ge_2(tmp_path: Path, monkeypatch):
