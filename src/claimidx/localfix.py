@@ -324,6 +324,9 @@ def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: di
     return {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
 
 
+REPEAT_NOTE = "CLAIMIDX same failure again; your kept fix was shown above (`claimidx recall --json` for it again). Local only, never shared."
+
+
 def _age(ts_iso: str, now: float) -> str:
     try:
         then = datetime.fromisoformat(ts_iso).timestamp()

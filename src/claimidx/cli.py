@@ -371,6 +371,10 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         from .localfix import format_recall
 
         recall_text = format_recall(recalled)
+    elif recalled:
+        from .localfix import REPEAT_NOTE
+
+        recall_text = REPEAT_NOTE  # already recalled this episode: never fall through to "Miss" / "no prior art"
     loop_entry = None
     try:
         from .hook import extract_hook_exit
