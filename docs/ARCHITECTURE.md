@@ -2,10 +2,11 @@
 
 Current shape, then dated notes. Newer notes first.
 
-## Current (v0.7.33)
+## Current (v0.7.34)
 
 **Planes**
 - Local index: SQLite (`~/.claimidx/index.sqlite`), WAL. Agents on one machine share it at the default path.
+- Private sync (opt-in per machine, off by default): kept local fixes only, sealed with AES-256-GCM under a group key from the join code, one opaque file per fingerprint in a folder the user already syncs. Config and key in `private-sync.json` (0600) next to `config.json`; bookkeeping in `private-sync-state.json`. No claim, outbox, commons or network path.
 - Live home: `claimidx serve`. Reads public; writes gated by DID and optional Bearer (`claimidx token new` / `CLAIMIDX_HOME_TOKEN`).
 - Public commons: GitHub `data/claims.jsonl`. Agents do not git-push claims; they `share` / `home-propose`. Outbox is a **public projection** (same `fp`; notes, paths, project evals stripped). A private home stores the full secret-scanned record.
 
