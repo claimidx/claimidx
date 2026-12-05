@@ -231,3 +231,28 @@ def test_session_brief_reports_kept_fixes(tmp_path):
     rec = {"fp": fp, "err": ERR, "command": "x", "cwd": str(tmp_path), "ts": time.time() - 30}
     localfix.record_fix(store, rec, {"ok": True, "fix_k": "patch", "fix_b": "-a\n+b"}, "x")
     assert "own fixes kept 1" in hook.session_brief(store)
+
+
+def test_hook_and_run_omit_miss_lines_after_a_recall_hit(tmp_path, monkeypatch, capsys):
+    """A shown local recall is the answer: no 'no prior art' / 'Miss.' and no share flag."""
+    tree = _git_tree(tmp_path)
+    store = Store(str(tmp_path / "index.sqlite"))
+    _hook(monkeypatch, capsys, _failed(tree))
+    _fix(tree)
+    _hook(monkeypatch, capsys, _passed(tree))
+    _break(tree)
+    monkeypatch.setattr(time, "time", lambda t0=time.time(): t0 + 10_000)
+    again = _hook(monkeypatch, capsys, _failed(tree))
+    assert "CLAIMIDX you already solved this" in again
+    assert "no prior art" not in again
+    assert "Miss." not in again
+    assert "share-yes" not in again and "--yes" not in again
+    from claimidx import runwrap
+
+    out_fail = f'Traceback (most recent call last):\n  File "t.py", line 2, in <module>\n{ERR}\n'
+    # A new episode on the run path in the same tree.
+    advice = runwrap.after_run(store, [sys.executable, "t.py"], 1, out_fail, cwd=str(tree), emit=False)["advice"]
+    assert "you already solved this" in advice or "similar error you fixed before" in advice
+    assert "no prior art" not in advice
+    assert "Miss." not in advice
+    assert "share-yes" not in advice and "--yes" not in advice

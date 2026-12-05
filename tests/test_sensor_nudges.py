@@ -109,16 +109,17 @@ def test_hook_and_run_output_never_includes_a_share_flag(tmp_path, capsys, monke
     stop = _ctx(grab())
     assert "Sharing is optional: claimidx share --help" in stop
 
-    # `claimidx run` miss + keep, in a fresh tree so the loop counter does not refuse
+    # `claimidx run` miss + keep, in a fresh tree and a fresh index so a prior hook fix is not recalled
     tree2 = tmp_path / "run"
     tree2.mkdir()
+    db2 = str(tmp_path / "run.sqlite")
     (tree2 / "app.py").write_text("import nudge_mod_cix\n", encoding="utf-8")
-    assert main(["--db", db, "run", "--cwd", str(tree2), "--", sys.executable, "app.py"]) != 0
+    assert main(["--db", db2, "run", "--cwd", str(tree2), "--", sys.executable, "app.py"]) != 0
     run_miss = grab()
     assert "CLAIMIDX verdict solve" in run_miss
     assert "next:" not in run_miss
     (tree2 / "app.py").write_text("print('ok')\n", encoding="utf-8")
-    assert main(["--db", db, "run", "--cwd", str(tree2), "--", sys.executable, "app.py"]) == 0
+    assert main(["--db", db2, "run", "--cwd", str(tree2), "--", sys.executable, "app.py"]) == 0
     run_kept = grab()
     assert SENSOR_KEPT_LINE in run_kept
 
@@ -150,7 +151,7 @@ def test_hook_and_run_output_never_includes_a_share_flag(tmp_path, capsys, monke
     )
     capsys.readouterr()  # explicit publish output may name --yes; that path is unchanged
     (tree2 / "app.py").write_text("import hit_mod_cix\n", encoding="utf-8")
-    main(["--db", db, "run", "--force-retry", "--cwd", str(tree2), "--", sys.executable, "app.py"])
+    main(["--db", db, "run", "--force-retry", "--cwd", str(tree2), "--", sys.executable, "app.py"])  # isolated claim, different error
     hit = grab()
     assert "CLAIMIDX verdict" in hit
 

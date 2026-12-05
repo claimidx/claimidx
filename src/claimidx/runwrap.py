@@ -182,7 +182,9 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         if recalled and not recalled["repeat"]:
             from .localfix import format_recall
 
-            line = format_recall(recalled) + "\n" + line
+            recall_line = format_recall(recalled)
+            # A local recall is the answer on a miss: drop the "no prior art" / solve verdict.
+            line = recall_line + ("\n" + line if hits else "")
             out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s")}
         if emit:
             sys.stderr.write(line + "\n")

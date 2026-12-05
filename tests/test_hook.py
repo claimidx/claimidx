@@ -606,7 +606,11 @@ def test_hook_fail_after_nudge_is_not_swallowed(tmp_path, capsys):
     assert main(["--db", db, "hook", "--err", fail]) == 0
     again = capsys.readouterr().out
     assert "CLAIMIDX" in again
-    assert "verdict" in again or "miss" in again
+    # The failure is not swallowed: a local recall (or a miss) is shown. A recall hit
+    # no longer also prints "verdict solve / miss".
+    assert "you already solved this" in again or "similar error you fixed before" in again or "verdict" in again or "miss" in again
+    if "you already solved this" in again or "similar error you fixed before" in again:
+        assert "no prior art" not in again and "Miss." not in again
 
 
 def test_cursor_top_level_exit_zero_is_not_a_failure():

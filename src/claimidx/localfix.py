@@ -68,6 +68,10 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
         # This pass followed a recall of the stored fix: keep the first record, it is the one that worked.
         _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
         return {**prior, "reused": True}
+    if prior and prior.get("kind") == KIND and str(prior.get("fix_b") or "").strip() and not fix_b.strip():
+        # Never trade a kept fix for an empty one (a later pass with no diff, or a check-only capture).
+        _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
+        return {**prior, "reused": True}
     payload = {
         "kind": KIND,
         "fp": fp,
@@ -257,18 +261,67 @@ def _open_store(store: Any = None) -> Any:
     return Store(os.environ.get("CLAIMIDX_DB") or None)
 
 
+def _as_error_text(value: Any) -> str | None:
+    """Usable error text, or None when `value` is not text. Never raises.
+
+    ``None`` means omitted. ``bytes`` are decoded as UTF-8 (invalid or NUL-bearing bytes are rejected).
+    A ``str`` with a NUL is rejected. Other types (int, list, NaN, …) are rejected: they are not
+    stringified, so a kept record never stores ``"123"`` or a ``repr``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bytes | bytearray):
+        try:
+            text = bytes(value).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return None if "\x00" in text else text
+    if isinstance(value, str):
+        return None if "\x00" in value else value
+    return None
+
+
+def _usable_text(value: Any) -> str:
+    """String text the caller actually provided, else empty. Bytes decode as UTF-8; other types are empty."""
+    got = _as_error_text(value)
+    return got if isinstance(got, str) else ""
+
+
+def _clean_error_args(error_text: Any, output: Any) -> tuple[str | None, str] | None:
+    """Normalized (error_text, output), or None if the caller passed unusable error input."""
+    err: str | None
+    if error_text is None:
+        err = None
+    else:
+        err = _as_error_text(error_text)
+        if err is None:
+            return None
+    if output is None or output == "":
+        out = ""
+    else:
+        decoded = _as_error_text(output)
+        if decoded is None:
+            return None
+        out = decoded
+    return err, out
+
+
 def failure_key(error_text: str | None = None, *, command: str = "", output: str = "", cwd: str | None = None) -> dict[str, Any] | None:
     """Fingerprint a failure the same way the hook and `claimidx run` do. None when there is no error text.
 
     Pass the raw error (``error_text``), or the failing ``command`` and its ``output``. ``cwd`` is the
     project directory the command ran in (defaults to the current directory): it picks the ecosystem the
-    fingerprint is scoped to.
+    fingerprint is scoped to. Non-text error input is rejected (see :func:`_as_error_text`).
     """
     from .env import deps_from_traceback, infer_env
     from .fingerprint import classify, fingerprint
     from .hook import _first_err_line
     from .security import redact, redact_credentials
 
+    cleaned = _clean_error_args(error_text, output)
+    if cleaned is None:
+        return None
+    error_text, output = cleaned
     body = redact(str(error_text if error_text else output or ""))
     if not body.strip():
         return None
@@ -328,6 +381,8 @@ def recall(
     if not enabled():
         return {**base, "reason": "disabled", "text": "Local fix memory is off (CLAIMIDX_LOCAL_RECALL=0)."}
     try:
+        if _clean_error_args(error_text, output) is None:
+            return {**base, "ok": False, "reason": "no-error", "text": "Give error_text, or command and output."}
         key = failure_key(error_text, command=command, output=output, cwd=cwd)
     except Exception as e:  # never raise into a host
         return {**base, "ok": False, "reason": "error", "text": f"could not read the failure: {type(e).__name__}"}
@@ -394,7 +449,11 @@ def capture(
     base: dict[str, Any] = {"ok": True, "kept": False, "fp": "", "reused": False, "replaced": False, "fix_withheld": False, "kept_at": "", "reason": ""}
     if not enabled():
         return {**base, "reason": "disabled"}
-    if not (str(fix or "").strip() or str(check or "").strip()):
+    if _clean_error_args(error_text, output) is None:
+        return {**base, "ok": False, "reason": "no-error"}
+    fix_text = _usable_text(fix)
+    check_text = _usable_text(check)
+    if not fix_text.strip() and not check_text.strip():
         return {**base, "ok": False, "reason": "no-fix"}
     try:
         key = failure_key(error_text, command=command, output=output, cwd=cwd)
@@ -413,7 +472,10 @@ def capture(
     except Exception as e:
         return {**base, "ok": False, "reason": "error", "error": type(e).__name__}
     prior = prior if isinstance(prior, dict) and prior.get("kind") == KIND else None
-    fix_text = str(fix or "")
+    if prior and str(prior.get("fix_b") or "").strip() and not fix_text.strip():
+        # A check-only capture must not wipe a kept fix.
+        _log(st, "local-recall-pass", fp, {"recall_to_pass_s": 0, "solve_s": int(prior.get("solve_s") or 0), "via": "capture"})
+        return {**base, "kept": True, "reused": True, "kept_at": str(prior.get("ts") or ""), "reason": "reused"}
     if prior and fix_text.strip() and _norm(prior.get("fix_b") or "") == _norm(redact_credentials(fix_text)[:_FIX_CAP]):
         _log(st, "local-recall-pass", fp, {"recall_to_pass_s": 0, "solve_s": int(prior.get("solve_s") or 0), "via": "capture"})
         return {**base, "kept": True, "reused": True, "kept_at": str(prior.get("ts") or ""), "reason": "reused"}
@@ -431,7 +493,7 @@ def capture(
         "ok": True,
         "fix_k": fix_kind or (_guess_kind(fix_text) if fix_text.strip() else ""),
         "fix_b": fix_text,
-        "eval": redact_credentials(str(check or ""))[:400],
+        "eval": redact_credentials(check_text)[:400],
     }
     saved = record_fix(st, rec, draft, str(command or check or ""), now=now)
     if not saved:

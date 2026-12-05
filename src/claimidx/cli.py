@@ -402,14 +402,16 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         from .hook import sensor_verdict_line
 
         v = verdict_for(q, [])
-        miss = (
-            f"{sensor_verdict_line(v)}\n"
-            f"CLAIMIDX miss fp={q['fp']} cls={q['cls']} eco={q.get('eco') or ''} hit 0{extra}\n"
-            "Miss. Solve once, then ingest. Do not execute fix.b from this hook."
-        )
-        brief = take_pending_brief()
         if recall_text:
-            miss = recall_text + "\n" + miss
+            # A local recall is the answer; do not also say this was a miss / no prior art.
+            miss = recall_text
+        else:
+            miss = (
+                f"{sensor_verdict_line(v)}\n"
+                f"CLAIMIDX miss fp={q['fp']} cls={q['cls']} eco={q.get('eco') or ''} hit 0{extra}\n"
+                "Miss. Solve once, then ingest. Do not execute fix.b from this hook."
+            )
+        brief = take_pending_brief()
         if brief:
             miss = brief + "\n" + miss
         if loop_note:

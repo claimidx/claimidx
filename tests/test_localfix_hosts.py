@@ -348,3 +348,57 @@ def test_mcp_and_cli_same_repo_weak_match_and_cross_repo_rules(tmp_path, capsys)
     assert main(["recall", ERR, "--cwd", str(other), "--fmt", "json"]) == 0
     cli = json.loads(capsys.readouterr().out)
     assert cli["hit"] and cli["strength"] == "exact"
+
+
+def test_capture_without_a_fix_does_not_wipe_a_kept_fix(tmp_path, capsys):
+    """F1: a later check-only capture must keep the earlier fix body (41_overwrite_repro.sh)."""
+    store = _store(tmp_path)
+    err = "ModuleNotFoundError: No module named 'yaml'"
+    first = localfix.capture(err, fix="PyYAML==6.0.2", check="python -c 'import yaml'", cwd=str(tmp_path), store=store)
+    assert first["reason"] == "kept" and first["kept"]
+    secret = "TOKEN=ghp_" + "a" * 36
+    withheld = localfix.capture(err, fix=secret, check="x", cwd=str(tmp_path), store=store)
+    assert withheld["reason"] == "withheld"
+    assert localfix.recall(err, cwd=str(tmp_path), store=store)["fix"]["fix_b"] == "PyYAML==6.0.2"
+    again = localfix.capture(err, check="true", cwd=str(tmp_path), store=store)
+    assert again["reason"] == "reused" and again["kept"] and again["reused"]
+    got = localfix.recall(err, cwd=str(tmp_path), store=store)
+    assert got["hit"] and got["fix"]["fix_b"] == "PyYAML==6.0.2"
+    assert got["fix"]["check"] == "python -c 'import yaml'"
+    db = str(tmp_path / "index.sqlite")
+    assert main(["--db", db, "capture", err, "--check", "true", "--cwd", str(tmp_path), "--fmt", "json"]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    assert cli["reason"] == "reused" and cli["reused"] is True
+    assert localfix.recall(err, cwd=str(tmp_path), store=store)["fix"]["fix_b"] == "PyYAML==6.0.2"
+    assert _call(store, "claimidx_capture", {"error_text": err, "check": "true", "cwd": str(tmp_path)})["reason"] == "reused"
+
+
+def test_record_fix_does_not_wipe_a_kept_fix_with_an_empty_draft(tmp_path):
+    store = _store(tmp_path)
+    err = "ModuleNotFoundError: No module named 'yaml'"
+    localfix.capture(err, fix="PyYAML==6.0.2", check="python -c 'import yaml'", cwd=str(tmp_path), store=store)
+    key = localfix.failure_key(err, cwd=str(tmp_path))
+    assert key
+    rec = {"fp": key["fp"], "err": err, "command": "python app.py", "cwd": str(tmp_path), "ts": time.time()}
+    saved = localfix.record_fix(store, rec, {"ok": False}, "python app.py")
+    assert saved and saved.get("reused") and saved.get("fix_b") == "PyYAML==6.0.2"
+    assert localfix.recall(err, cwd=str(tmp_path), store=store)["fix"]["fix_b"] == "PyYAML==6.0.2"
+
+
+def test_recall_and_capture_reject_non_text_error_input(tmp_path):
+    store = _store(tmp_path)
+    bad = [123, 0, 4.2, float("nan"), ["err"], {"err": "x"}, object(), b"\xff\xfe\x00", "ok\x00no", b"ok\x00no"]
+    for value in bad:
+        rec = localfix.recall(value, store=store)  # type: ignore[arg-type]
+        cap = localfix.capture(value, fix="PyYAML==6.0.2", check="x", store=store)  # type: ignore[arg-type]
+        assert rec["reason"] == "no-error" and rec["hit"] is False, value
+        assert cap["reason"] == "no-error" and cap["kept"] is False, value
+        assert store.iter_drafts("fix_") == []
+    # Valid UTF-8 bytes are accepted as text.
+    kept = localfix.capture(b"ModuleNotFoundError: No module named 'yaml'", fix="PyYAML==6.0.2", check="x", cwd=str(tmp_path), store=store)
+    assert kept["kept"] and kept["reason"] == "kept"
+    hit = localfix.recall(b"ModuleNotFoundError: No module named 'yaml'", cwd=str(tmp_path), store=store)
+    assert hit["hit"] and hit["fix"]["fix_b"] == "PyYAML==6.0.2"
+    # A later non-text capture must not wipe it.
+    assert localfix.capture(123, check="true", store=store)["reason"] == "no-error"
+    assert localfix.recall("ModuleNotFoundError: No module named 'yaml'", cwd=str(tmp_path), store=store)["fix"]["fix_b"] == "PyYAML==6.0.2"
