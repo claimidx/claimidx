@@ -416,7 +416,7 @@
     },
     "ProofBinding": {
       "additionalProperties": false,
-      "description": "What the recipe was bound to when it last proved something.\n\n`confirm --replay` re-hashes the same paths under --cwd; a mismatch is\n`proof-artifact-drift` and does not graduate. `source` says whether the\nauthor bound it at ingest (`publish --cwd`) or the first held replay did\n(trust-on-first-use).",
+      "description": "What the recipe was bound to when it last proved something.\n\n`confirm --replay` re-hashes the same paths under --cwd; a mismatch is\n`proof-artifact-drift` and does not graduate. `source` says whether the\nauthor bound it at ingest (`publish --cwd`), the first held replay did\n(trust-on-first-use), or the local loop guard computed it to tell whether\nthe tree changed between retries (`loop`, used only for that local digest).",
       "properties": {
         "artifacts": {
           "items": {
@@ -436,7 +436,8 @@
           "default": "ingest",
           "enum": [
             "ingest",
-            "first-replay"
+            "first-replay",
+            "loop"
           ],
           "title": "Source",
           "type": "string"
