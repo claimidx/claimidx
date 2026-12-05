@@ -1,6 +1,6 @@
 {
   "name": "claimidx",
-  "version": "0.7.32",
+  "version": "0.7.33",
   "description": "Looks up failed shell commands and keeps the fix that made one pass on this machine. Nothing is shared unless you share it yourself.",
   "author": {
     "name": "ClaimIDX",
