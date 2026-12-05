@@ -34,10 +34,10 @@ def test_run_recalls_then_repeat_is_not_a_miss(tmp_path, cwd):
     st = Store(tmp_path / "ix.sqlite")
     _keep(st)
     first = after_run(st, ["python", "t.py"], 1, OUT, cwd=cwd, emit=False)
-    assert "you already solved this" in first["advice"] and "<own-fix" in first["advice"] and "no prior art" not in first["advice"]
+    assert "you already solved this" in first["advice"] and "This is your own earlier fix" in first["advice"] and "no prior art" not in first["advice"]
     again = after_run(st, ["python", "t.py"], 1, OUT, cwd=LOW if cwd != LOW else UP, emit=False)  # same episode, other spelling
     assert "no prior art" not in again["advice"] and "Miss" not in again["advice"]
-    assert "same failure again; your kept fix was shown above" in again["advice"] and "<own-fix" not in again["advice"]
+    assert "same failure again; your kept fix was shown above" in again["advice"] and "This is your own earlier fix" not in again["advice"]
     assert again["recall"]["repeat"] is True
 
 
