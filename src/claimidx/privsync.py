@@ -212,7 +212,7 @@ def _excluded(cwd: str) -> bool:
 
 def _outgoing(store, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """This machine's own kept fixes, as the plaintext records that would travel. Read-only."""
-    from .localfix import _ID_PREFIX, KIND
+    from .localfix import _ID_PREFIX, KIND, _base_any
 
     me = str(cfg.get("machine_id") or "")
     out: list[dict[str, Any]] = []
@@ -228,7 +228,7 @@ def _outgoing(store, cfg: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         rec = {k: row.get(k) for k in _FIELDS}
         rec["v"] = 1
-        rec["cwd"] = os.path.basename(cwd.rstrip("/\\"))  # never an absolute path (it carries a username)
+        rec["cwd"] = _base_any(cwd)  # never an absolute path (it carries a username)
         rec["machine"] = str(cfg.get("machine") or "")
         rec["machine_id"] = me
         out.append(rec)
@@ -292,12 +292,20 @@ def run(store, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         if sent.get(rid) == digest and (gdir / f"{rid}.bin").exists():
             continue
         tmp = gdir / f".{rid}.{secrets.token_hex(4)}.tmp"
-        tmp.write_bytes(seal(key, group, rid, rec))
-        os.replace(tmp, gdir / f"{rid}.bin")  # one file per record, atomic: concurrent writers never collide
+        try:
+            tmp.write_bytes(seal(key, group, rid, rec))
+            os.replace(tmp, gdir / f"{rid}.bin")  # one file per record, atomic: concurrent writers never collide
+        except OSError:
+            # Windows: a sync client can hold the target open. Skip it; the next run retries.
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            continue
         sent[rid] = digest
         exported += 1
 
-    from .localfix import KIND, _rid
+    from .localfix import KIND, _base_any, _rid
 
     me = str(cfg.get("machine_id") or "")
     imported = rejected = 0
@@ -336,7 +344,7 @@ def run(store, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
             {
                 "kind": KIND,
                 "fp": fp,
-                "cwd": os.path.basename(str(inc.get("cwd") or "").rstrip("/\\")),
+                "cwd": _base_any(str(inc.get("cwd") or "")),
                 "solve_s": int(inc.get("solve_s") or 0),
                 "fix_withheld": bool(inc.get("fix_withheld")),
                 "origin": str(inc.get("machine") or "another machine")[:40],
@@ -354,8 +362,10 @@ def run(store, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 # ----------------------------------------------------------------------------------------- set up
 
 
-def init(folder: str, machine: str | None = None) -> tuple[dict[str, Any], str]:
+def init(folder: str, machine: str | None = None, *, force: bool = False) -> tuple[dict[str, Any], str]:
     """Create a new sync group on this machine. Returns (config, join code). The code is shown once."""
+    if enabled() and not force:
+        raise SyncError("private sync is already on for this machine; use rotate for a new key, or off first")
     root = Path(str(folder or "")).expanduser()
     if not str(folder or "").strip() or not root.is_dir():
         raise SyncError(f"shared folder not found: {folder!r} (create it, or point at a folder you already sync)")
