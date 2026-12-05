@@ -1215,6 +1215,8 @@ def cmd_forget(ns: argparse.Namespace) -> int:
         for r in res["forgotten"]:
             print(f"forgot {r['fp'][:12]}  {r['command']}")
         print(f"CLAIMIDX forgot {len(res['forgotten'])} kept fix(es) on this machine, removed {res['events_removed']} impact row(s). Local only.")
+        if res.get("hint"):
+            print(f"claimidx forget: {res['hint']}", file=sys.stderr)
     if not res.get("ok"):
         return 2
     return 0 if res.get("reason") == "forgotten" else 1
