@@ -467,7 +467,11 @@ def _episode_base(cwd: str, fp: str) -> str:
     try:
         prev = json.loads(last_failure_path().read_text(encoding="utf-8"))
         if isinstance(prev, dict) and fp and prev.get("fp") == fp and not prev.get("nudged") and prev.get("base"):
-            return str(prev["base"])
+            from .localfix import same_repo
+
+            # The same failure in a clone of another repo must not inherit that repo's base commit.
+            if same_repo(str(prev.get("cwd") or ""), cwd):
+                return str(prev["base"])
     except (OSError, ValueError):
         pass
     try:
