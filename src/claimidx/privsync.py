@@ -118,9 +118,36 @@ def make_code(group: str, key: bytes) -> str:
     return f"{CODE_PREFIX}{_b64e(body)}-{check}"
 
 
+_CODE_RE = re.compile(re.escape(CODE_PREFIX) + r"[A-Za-z0-9_=-]+")
+
+
+def decode_text(raw: bytes) -> str:
+    """Text from piped bytes: a UTF-8, UTF-16 or UTF-32 BOM is honored, and BOM-less UTF-16 (PowerShell 5 ``>``)
+    is detected by its NUL bytes. Anything else decodes as UTF-8 with replacement."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", "replace")
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return raw.decode("utf-32", "replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", "replace")
+    if len(raw) >= 4 and raw.count(b"\x00") >= len(raw) // 3:
+        return raw.decode("utf-16-le" if raw[1:2] == b"\x00" else "utf-16-be", "replace")
+    return raw.decode("utf-8", "replace")
+
+
+def extract_code(data: str | bytes) -> str:
+    """The join code inside whatever a shell, file or clipboard handed over: CRLF, a BOM, a trailing ``\\r``, quotes,
+    surrounding words or a UTF-16 pipe. Returns the text unchanged (stripped) when no code is in it, so the
+    caller's error stays 'not a private-sync join code'."""
+    text = decode_text(data) if isinstance(data, (bytes, bytearray)) else str(data or "")
+    text = text.replace("\x00", "").lstrip("\ufeff")
+    m = _CODE_RE.search(text)
+    return m.group(0) if m else text.strip().strip("\"'`")
+
+
 def parse_code(code: str) -> tuple[str, bytes]:
     """(group id hex, 32-byte key) from a join code. Raises SyncError on anything malformed."""
-    text = str(code or "").strip()
+    text = extract_code(code)
     if not text.startswith(CODE_PREFIX):
         raise SyncError("not a private-sync join code")
     body_s, _, check = text[len(CODE_PREFIX) :].rpartition("-")
