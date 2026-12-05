@@ -79,19 +79,32 @@ def local_impact(store: Store, *, days: int = 7, own: str = "") -> dict[str, Any
     held = [r for r in rows if r["kind"] == "confirm-replay"]
     ms = sum(int(r["detail"].get("ms") or 0) for r in asks if isinstance(r["detail"].get("ms"), int))
     kept = [r for r in rows if r["kind"] == "local-fix"]
-    recalls = [r for r in rows if r["kind"] == "local-recall"]
-    recall_passes = [r for r in rows if r["kind"] == "local-recall-pass"]
+    # A recall counts only when a pass follows, once per failure episode: extra recalls
+    # before the pass do not add, and a recall with no later pass counts zero.
+    open_recall: dict[str, bool] = {}
+    counted_passes: list[dict[str, Any]] = []
+    for r in sorted(
+        (row for row in rows if row["kind"] in {"local-recall", "local-recall-pass"}), key=lambda row: (row["ts"], 0 if row["kind"] == "local-recall" else 1)
+    ):
+        fp = str((r.get("detail") or {}).get("fp") or "")
+        if r["kind"] == "local-recall":
+            if fp and fp not in open_recall:
+                open_recall[fp] = True
+        elif fp in open_recall:
+            counted_passes.append(r)
+            del open_recall[fp]
     saved_s = 0
-    for r in recall_passes:
+    for r in counted_passes:
         d = r["detail"]
         try:
             saved_s += max(0, int(d.get("solve_s") or 0) - int(d.get("recall_to_pass_s") or 0))
         except (TypeError, ValueError):
             continue
+    recalled_n = len(counted_passes)
     return {
         "own_fixes_kept": len(kept),
-        "own_fixes_recalled": len(recalls),
-        "own_recall_passes": len(recall_passes),
+        "own_fixes_recalled": recalled_n,
+        "own_recall_passes": recalled_n,
         "own_recall_minutes_saved_est": round(saved_s / 60, 1),
         "days": days,
         "asks": len(asks),

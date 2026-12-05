@@ -177,6 +177,36 @@ def test_impact_measures_minutes_saved(tmp_path):
     assert "own fixes recalled 1 (passed after 1, ~9.0 min saved est., local only)" in impact.render_line({**imp, "days": 1})
 
 
+def test_impact_counts_a_recall_only_when_a_pass_follows_once_per_episode(tmp_path):
+    store = Store(str(tmp_path / "index.sqlite"))
+    fp12 = "d" * 12
+    # Repeated recalls of the same failure, never followed by a pass: count zero.
+    for _ in range(3):
+        store.log("local-recall", "did:claimidx:local", "", {"fp": fp12, "solve_s": 600})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 0 and imp["own_recall_passes"] == 0
+    assert imp["own_recall_minutes_saved_est"] == 0.0
+    # One pass after those recalls: one episode, minutes from that pass only.
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": fp12, "solve_s": 600, "recall_to_pass_s": 60})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 1 and imp["own_recall_passes"] == 1
+    assert imp["own_recall_minutes_saved_est"] == 9.0
+    # A later episode of the same fingerprint counts separately.
+    store.log("local-recall", "did:claimidx:local", "", {"fp": fp12, "solve_s": 120})
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": fp12, "solve_s": 120, "recall_to_pass_s": 30})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 2 and imp["own_recall_passes"] == 2
+    assert imp["own_recall_minutes_saved_est"] == 10.5  # 540s + 90s
+
+
+def test_impact_ignores_a_pass_with_no_prior_recall(tmp_path):
+    store = Store(str(tmp_path / "index.sqlite"))
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": "e" * 12, "solve_s": 600, "recall_to_pass_s": 0})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 0 and imp["own_recall_passes"] == 0
+    assert imp["own_recall_minutes_saved_est"] == 0.0
+
+
 def test_run_wrapper_keeps_and_recalls(tmp_path, monkeypatch):
     from claimidx import runwrap
 

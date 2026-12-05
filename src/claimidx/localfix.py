@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 KIND = "local_fix"
@@ -123,8 +124,39 @@ def _same_error(stored: str, err: str) -> bool:
     return bool(a) and a == normalize_error(redact(err or "")[:280])
 
 
-def _lookup(store, fp: str, err: str = "") -> tuple[dict[str, Any] | None, str]:
-    """The kept record for `fp`, else one whose stored error normalizes the same (another cwd or host). Read-only."""
+def work_root(cwd: str | None) -> str:
+    """The git root that contains `cwd`, or the directory itself when it is not in a repo (the task root)."""
+    from .loopkey import _norm_task_root
+
+    start = _norm_task_root(cwd)
+    try:
+        probe = Path(start)
+        if probe.is_file():
+            probe = probe.parent
+        for cand in [probe, *probe.parents]:
+            if (cand / ".git").exists():
+                return str(cand)
+    except OSError:
+        return start
+    return start
+
+
+def same_repo(cwd_a: str | None, cwd_b: str | None) -> bool:
+    """True when both paths are in the same git repo, or (if neither is in a repo) the same task root."""
+    if not cwd_a or not cwd_b:
+        return False
+    a, b = work_root(cwd_a), work_root(cwd_b)
+    if not a or not b:
+        return False
+    return os.path.normcase(os.path.normpath(a)).rstrip("\\/") == os.path.normcase(os.path.normpath(b)).rstrip("\\/")
+
+
+def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict[str, Any] | None, str]:
+    """The kept record for `fp`, else (same repo only) one whose stored error normalizes the same. Read-only.
+
+    A fingerprint match is used in any repo. The error-text fallback is a weaker match and is
+    restricted to the same git root, or the same task root when `cwd` is not in a repo.
+    """
     try:
         data = store.get_draft(_rid(fp)) if fp else None
     except Exception:
@@ -138,26 +170,28 @@ def _lookup(store, fp: str, err: str = "") -> tuple[dict[str, Any] | None, str]:
     except Exception:
         return None, ""
     for row in rows:
-        if row.get("kind") == KIND and _same_error(str(row.get("err") or ""), err):
+        if row.get("kind") == KIND and _same_error(str(row.get("err") or ""), err) and same_repo(cwd, str(row.get("cwd") or "") or None):
             return row, "error"
     return None, ""
 
 
-def recall_fp(store, fp: str, *, err: str = "", prev: dict[str, Any] | None = None, now: float | None = None) -> dict[str, Any] | None:
-    """Hook/run path: the stored fix for this fingerprint (or the same error text), or None.
+def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: dict[str, Any] | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """Hook/run path: the stored fix for this fingerprint (or, in the same repo, the same error text), or None.
 
     `repeat` is true inside an episode already recalled. Hosts should call :func:`recall` instead.
+    A weaker error-text match sets ``match="error"`` and ``strength="weak"``.
     """
     if not enabled() or not (fp or err):
         return None
-    data, via = _lookup(store, fp, err)
+    data, via = _lookup(store, fp, err, cwd=cwd)
     if not data:
         return None
     now = time.time() if now is None else now
     again = episode_recalled(prev, fp, now=now)
     if again is None:
         _log(store, "local-recall", str(data.get("fp") or fp), {"solve_s": int(data.get("solve_s") or 0), "via": via})
-    return {**data, "match": via, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+    strength = "weak" if via == "error" else "exact"
+    return {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
 
 
 def _age(ts_iso: str, now: float) -> str:
@@ -181,7 +215,11 @@ def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
     where = os.path.basename(str(r.get("cwd") or "").rstrip("/\\")) or "this machine"
     mins = max(1, round(int(r.get("solve_s") or 0) / 60)) if r.get("solve_s") else 0
     took = f"; it took ~{mins} min to solve then" if mins else ""
-    lines = [f"CLAIMIDX you already solved this ({_age(str(r.get('ts') or ''), now)}, in {where}{took}). Local only, never shared."]
+    when = f"({_age(str(r.get('ts') or ''), now)}, in {where}{took})"
+    if r.get("match") == "error" or r.get("strength") == "weak":
+        lines = [f"CLAIMIDX similar error you fixed before (weaker match: same error text, not same fingerprint) {when}. Local only, never shared."]
+    else:
+        lines = [f"CLAIMIDX you already solved this {when}. Local only, never shared."]
     fix_b = str(r.get("fix_b") or "").strip()
     if fix_b:
         shown = fix_b if len(fix_b) <= 600 else fix_b[:600] + " …"
@@ -278,14 +316,15 @@ def recall(
 
     Call it whenever a command fails. Give ``error_text``, or ``command`` + ``output`` (+ ``cwd``).
 
-    Returns ``{"ok", "hit", "fp", "match", "fix", "text", "reason"}``. On a hit, ``fix`` holds
+    Returns ``{"ok", "hit", "fp", "match", "strength", "fix", "text", "reason"}``. On a hit, ``fix`` holds
     ``fix_k``, ``fix_b`` (the diff or pin, empty when it was withheld as secret-shaped), ``check``
     (the command that passed), ``kept_at`` (ISO time), ``age``, ``solve_s``, ``cwd`` and ``err``;
-    ``match`` is ``"fingerprint"`` or ``"error"`` (same error text from another directory). On a miss,
+    ``match`` is ``"fingerprint"`` (``strength`` ``"exact"``) or ``"error"`` (``strength`` ``"weak"``: same error
+    text in the same repo, not the same fingerprint). A weak match is not used across repos. On a miss,
     ``hit`` is false and ``reason`` is ``"no-match"``, ``"disabled"`` (``CLAIMIDX_LOCAL_RECALL=0``) or
     ``"no-error"``. Local only: it writes nothing but a local counter event.
     """
-    base: dict[str, Any] = {"ok": True, "hit": False, "fp": "", "match": None, "fix": None, "text": "", "reason": ""}
+    base: dict[str, Any] = {"ok": True, "hit": False, "fp": "", "match": None, "strength": None, "fix": None, "text": "", "reason": ""}
     if not enabled():
         return {**base, "reason": "disabled", "text": "Local fix memory is off (CLAIMIDX_LOCAL_RECALL=0)."}
     try:
@@ -297,16 +336,19 @@ def recall(
     base["fp"] = key["fp"]
     try:
         st = _open_store(store)
-        got = recall_fp(st, key["fp"], err=key["err"])
+        got = recall_fp(st, key["fp"], err=key["err"], cwd=key.get("cwd") or cwd)
     except Exception as e:
         return {**base, "ok": False, "reason": "error", "text": f"local index unavailable: {type(e).__name__}"}
     if not got:
         return {**base, "reason": "no-match", "text": "No fix kept on this machine for this failure. Solve it, then capture the fix once the check passes."}
     now = time.time()
+    match = got.get("match") or "fingerprint"
+    strength = got.get("strength") or ("weak" if match == "error" else "exact")
     return {
         **base,
         "hit": True,
-        "match": got.get("match") or "fingerprint",
+        "match": match,
+        "strength": strength,
         "fix": _fix_view(got, now=now),
         "text": format_recall(got, now=now),
         "reason": "hit",

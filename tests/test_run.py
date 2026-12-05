@@ -25,7 +25,12 @@ def test_run_passes_status_through_and_advises_on_stderr(tmp_path: Path, capsys)
     rc = main(["--db", db, "run", "--cwd", str(tmp_path), "--", sys.executable, "app.py"])
     captured = capsys.readouterr()
     assert rc == 0 and "fixed" in captured.out
-    assert captured.err.startswith("CLAIMIDX fixed:") and "claimidx claim --yes" in captured.err
+    assert (
+        captured.err.startswith("CLAIMIDX fixed:")
+        and "Kept locally. Sharing is optional: claimidx share --help" in captured.err
+        and "--yes" not in captured.err
+        and "share-yes" not in captured.err
+    )
     rc = main(["--db", db, "run", "--cwd", str(tmp_path), "--", sys.executable, "app.py"])
     assert rc == 0 and capsys.readouterr().err == ""
 
