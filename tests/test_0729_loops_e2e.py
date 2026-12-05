@@ -172,3 +172,32 @@ def test_run_subprocess_refuses_third_try_then_resets_closes_and_reopens(tmp_pat
     assert opened["stop"] is True
     assert any(h.get("event") == "reopen" for h in opened["history"])
     assert public_loop(opened) == _mcp_loop(db)
+
+
+def test_run_without_cwd_pass_after_recall_exits_0(tmp_path: Path):
+    """F4: `claimidx run` with no --cwd must exit 0 on the pass that follows a recall (not rc 75)."""
+    repo = tmp_path / "proj"
+    _init_repo(repo, 'import json\nprint(json.loadz("{}"))\n')
+    db = str(tmp_path / "ix.sqlite")
+    env = _env(tmp_path)
+    env["CLAIMIDX_DB"] = db
+    argv = [sys.executable, "-m", "claimidx", "--db", db, "run", "--", sys.executable, "app.py"]
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(argv, env=env, cwd=str(repo), capture_output=True, text=True)
+
+    first = run()
+    assert first.returncode == 1, first.stderr
+    (repo / "app.py").write_text('import json\nprint(json.loads("{}"))\n', encoding="utf-8")
+    kept = run()
+    assert kept.returncode == 0, kept.stderr
+    subprocess.run(["git", "add", "app.py"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "fix"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "revert", "--no-edit", "HEAD"], cwd=repo, check=True, capture_output=True)
+    recalled = run()
+    assert recalled.returncode == 1, recalled.stderr
+    assert "you already solved this" in (recalled.stderr or "")
+    (repo / "app.py").write_text('import json\nprint(json.loads("{}"))\n', encoding="utf-8")
+    passed = run()
+    assert passed.returncode == 0, passed.stderr
+    assert "loop stop" not in (passed.stderr or "")

@@ -4,6 +4,7 @@ the Codex hook shape, and `claimidx run` all read and write the same local index
 from __future__ import annotations
 
 import io
+import os
 import json
 import subprocess
 import sys
@@ -402,3 +403,31 @@ def test_recall_and_capture_reject_non_text_error_input(tmp_path):
     # A later non-text capture must not wipe it.
     assert localfix.capture(123, check="true", store=store)["reason"] == "no-error"
     assert localfix.recall("ModuleNotFoundError: No module named 'yaml'", cwd=str(tmp_path), store=store)["fix"]["fix_b"] == "PyYAML==6.0.2"
+
+
+def test_cli_recall_and_capture_invalid_utf8_stdin_is_no_error(tmp_path: Path):
+    """F6: invalid UTF-8 on stdin is no-error (same exit code as empty stdin), never reason:error."""
+    db = str(tmp_path / "index.sqlite")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    env["CLAIMIDX_DB"] = db
+    env["CLAIMIDX_CONFIG"] = str(tmp_path / "config.json")
+    env["CLAIMIDX_OUTBOX"] = str(tmp_path / "outbox.jsonl")
+    env["CLAIMIDX_LAST_FAILURE"] = str(tmp_path / "lf.json")
+    env["HOME"] = str(tmp_path / "home")
+    (tmp_path / "home").mkdir()
+    base = [sys.executable, "-m", "claimidx", "--db", db, "--fmt", "json"]
+
+    def pipe(args: list[str], blob: bytes) -> tuple[int, dict]:
+        r = subprocess.run(base + args, input=blob, env=env, cwd=str(tmp_path), capture_output=True)
+        assert r.returncode in (1, 2), r.stderr
+        return r.returncode, json.loads(r.stdout.decode("utf-8"))
+
+    empty_rc, empty = pipe(["recall"], b"")
+    assert empty["reason"] == "no-error" and empty["ok"] is False
+    rec_rc, rec = pipe(["recall"], b"\xff\xfe")
+    assert rec["reason"] == "no-error" and rec["hit"] is False and rec["ok"] is False, rec
+    assert rec_rc == empty_rc
+    cap_rc, cap = pipe(["capture", "--fix", "X=1", "--check", "true"], b"\xff\xfe")
+    assert cap["reason"] == "no-error" and cap["kept"] is False and cap["ok"] is False, cap
+    assert cap_rc == 2
