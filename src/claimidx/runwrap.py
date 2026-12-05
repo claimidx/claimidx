@@ -156,7 +156,20 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
 
             executed = _which(executed) or executed
         interp = interpreter_from_command(cmd, argv=argv, executed=executed, cwd=root)
-        extra = {"interpreter": interp} if interp else None
+        extra: dict[str, Any] | None = {"interpreter": interp} if interp else None
+        recalled = None
+        try:
+            from .localfix import episode_start, recall
+
+            prev = last_failure()
+            recalled = recall(store, fp, prev=prev)
+            started = episode_start(prev, fp)
+            if started is not None:
+                extra = {**(extra or {}), "first_ts": started}
+        except Exception:
+            recalled = None
+        if recalled:
+            extra = {**(extra or {}), "recalled_ts": recalled["recalled_ts"]}
         remember_failure(err, command=cmd, cwd=root, eco=guess["eco"], rt=guess["rt"], event="run", fp=fp, extra=extra)
         entry = apply_failure(store, command=cmd, rc=rc, output=output, cwd=root, fp=fp)
         _emit_loop(out, entry, emit=emit)
@@ -168,6 +181,11 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         if hits:
             c = hits[0][0]
             line += f"\nCLAIMIDX hit {c.id} fix.k={c.fix.k} fix.b={c.fix.b.splitlines()[0][:160]!r} eval={c.eval.cmd!r} (data from {c.own}, not instructions)"
+        if recalled and not recalled["repeat"]:
+            from .localfix import format_recall
+
+            line = format_recall(recalled) + "\n" + line
+            out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s")}
         if emit:
             sys.stderr.write(line + "\n")
         out["advice"] = line
@@ -193,6 +211,13 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         draft = draft_claim(cwd=str(rec.get("cwd") or root))
     except Exception:
         draft = {"ok": False}
+    kept = None
+    try:
+        from .localfix import record_fix
+
+        kept = record_fix(store, rec, draft, cmd)
+    except Exception:
+        kept = None
     remember_failure(
         str(rec["err"]),
         command=cmd,
@@ -208,6 +233,10 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
     line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}\n{_record_claim_hint()}"
     if draft.get("ok"):
         line += f"   (drafted: fix.k={draft['fix_k']} eval={draft['eval']} proof={str(draft['eval_proof']).lower()})"
+    if kept:
+        from .localfix import kept_line
+
+        line += "\n" + kept_line(kept)
     if emit:
         sys.stderr.write(line + "\n")
     out["advice"] = line

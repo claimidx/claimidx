@@ -229,6 +229,19 @@ def cmd_ask(ns: argparse.Namespace) -> int:
     return _print_ask(q, hits, ns.fmt, store=store, candidates=candidates, cwd=getattr(ns, "cwd", None))
 
 
+def _episode_extra(prev: dict | None, fp: str, recalled: dict | None) -> dict[str, Any] | None:
+    """Failure-record extras for local fix memory: when the episode began, and when a stored fix was shown."""
+    from .localfix import episode_start
+
+    extra: dict[str, Any] = {}
+    start = episode_start(prev, fp)
+    if start is not None:
+        extra["first_ts"] = start
+    if recalled:
+        extra["recalled_ts"] = recalled["recalled_ts"]
+    return extra or None
+
+
 def cmd_hook(ns: argparse.Namespace) -> int:
     """Harness sensor. Reads Claude-Code / Grok hook JSON or raw stderr. Never applies fix.b."""
     from .hook import (
@@ -324,7 +337,28 @@ def cmd_hook(ns: argparse.Namespace) -> int:
     prev = last_failure()
     if prev and not prev.get("nudged") and prev.get("fp") == q["fp"] and prev.get("err") == err[:280] and int(time.time()) - int(prev.get("ts") or 0) <= 3:
         return 0
-    remember_failure(err, command=ctx.get("command", ""), cwd=ctx.get("cwd", ""), eco=q["eco"], rt=q["rt"], event=event or "", fp=q["fp"])
+    recalled = None
+    try:
+        from .localfix import recall
+
+        recalled = recall(store, q["fp"], prev=prev)
+    except Exception:
+        recalled = None
+    remember_failure(
+        err,
+        command=ctx.get("command", ""),
+        cwd=ctx.get("cwd", ""),
+        eco=q["eco"],
+        rt=q["rt"],
+        event=event or "",
+        fp=q["fp"],
+        extra=_episode_extra(prev, q["fp"], recalled),
+    )
+    recall_text = ""
+    if recalled and not recalled["repeat"]:
+        from .localfix import format_recall
+
+        recall_text = format_recall(recalled)
     loop_entry = None
     try:
         from .hook import extract_hook_exit
@@ -372,6 +406,8 @@ def cmd_hook(ns: argparse.Namespace) -> int:
             "Miss. Solve once, then ingest. Do not execute fix.b from this hook."
         )
         brief = take_pending_brief()
+        if recall_text:
+            miss = recall_text + "\n" + miss
         if brief:
             miss = brief + "\n" + miss
         if loop_note:
@@ -408,12 +444,16 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         )
         body = "\n".join(parts)
         brief = take_pending_brief()
+        if recall_text:
+            body = recall_text + "\n" + body
         if brief:
             body = brief + "\n" + body
         if loop_note:
             body = body + "\n" + loop_note
         print(claude_context(event, body))
         return 0
+    if recall_text:
+        print(recall_text, file=sys.stderr if ns.fmt == "json" else sys.stdout)
     return _print_ask(q, hits, ns.fmt, store=store, candidates=candidates, cwd=ctx.get("cwd") or None)
 
 
