@@ -1,0 +1,12 @@
+{
+  "name": "claimidx",
+  "version": "0.7.32",
+  "description": "Looks up failed shell commands and keeps the fix that made one pass on this machine. Nothing is shared unless you share it yourself.",
+  "author": {
+    "name": "ClaimIDX",
+    "url": "https://claimidx.com"
+  },
+  "homepage": "https://claimidx.com",
+  "repository": "https://github.com/claimidx/claimidx",
+  "license": "Apache-2.0"
+}
