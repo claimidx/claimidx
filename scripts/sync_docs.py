@@ -111,6 +111,10 @@ VERSION_STAMPS: tuple[tuple[str, str], ...] = (
     ("ai.txt", r"(?m)^version: (\S+)$"),
     ("llms.txt", r"Use (\d+\.\d+\.\d+)\+"),
     ("docs/ARCHITECTURE.md", r"(?m)^## Current \(v([^)]+)\)"),
+    # Claude Code plugin: its manifest version and the minimum package its launchers ask uvx for.
+    ("plugins/claimidx/.claude-plugin/plugin.json", _JSON_VERSION),
+    ("plugins/claimidx/.mcp.json", r"claimidx>=(\d+\.\d+\.\d+)"),
+    ("plugins/claimidx/scripts/claimidx-hook.sh", r"claimidx>=(\d+\.\d+\.\d+)"),
 )
 
 

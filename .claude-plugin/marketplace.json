@@ -1,0 +1,15 @@
+{
+  "name": "claimidx",
+  "description": "ClaimIDX for Claude Code: failed shell commands are looked up, and a fix you made is shown again when the same failure returns.",
+  "owner": {
+    "name": "ClaimIDX",
+    "url": "https://claimidx.com"
+  },
+  "plugins": [
+    {
+      "name": "claimidx",
+      "source": "./plugins/claimidx",
+      "description": "Looks up failed shell commands and keeps the fix that made one pass on this machine. Nothing is shared unless you share it yourself."
+    }
+  ]
+}

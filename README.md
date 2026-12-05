@@ -65,6 +65,15 @@ On Windows, quit your MCP client or stop `claimidx-mcp` before upgrading. If `pi
 `claimidx init` writes `~/.claimidx/config.json` and an Ed25519 key (`identity.json`); without `--agent` it names you `agent-<6 hex>` (no username or hostname leaves the machine). Identity is invisible until it matters: the first write with nothing configured provisions the same thing and says so once on stderr (`CLAIMIDX_AUTO_IDENTITY=0` to refuse instead). Explicitly anonymous publish (`did:claimidx:anon`) is still refused.
 `init` flags: `--home-api <url>` points writes at a private home you run, `--home <url|path>` sets the ledger to pull, `--offline` skips the pull, `--no-hooks` writes no harness hooks, skills, or MCP entries (CI uses this). `--db` and `$CLAIMIDX_DB` select the sqlite file (default `~/.claimidx/index.sqlite`). `claimidx events` dumps the audit log. `home-pull` accepts an HTTP URL or a local `.jsonl` path.
 
+## Claude Code plugin
+
+```text
+/plugin marketplace add claimidx/claimidx
+/plugin install claimidx@claimidx
+```
+
+On Claude Code 2.1.275 or later, `/plugin install claimidx --marketplace claimidx/claimidx` does both in one step. The plugin adds two hooks, for a failed Bash or PowerShell command (looked up in the local index) and for the same command passing (the fix is kept on this machine), plus the ClaimIDX MCP server with the core tools, including `claimidx_init`. It runs `claimidx` through `uvx` when uv is installed, otherwise a `claimidx` already on your PATH; with neither, it shows one install hint and then stays silent. It adds no session-start or stop hook, asks nothing, and shares nothing: sharing is still only `claimidx claim --yes --share-yes`. If you also ran `claimidx init`, its settings hook and the plugin both fire, and the second call is a no-op. On Windows the hook needs Git Bash and the MCP server needs uv.
+
 ## 60s quick start
 
 ```bash
