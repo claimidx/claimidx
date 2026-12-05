@@ -1071,9 +1071,21 @@ def _destination_line(share: dict, claim_id: str) -> str:
 
 
 def _stdin_text() -> str:
+    """Read stdin as UTF-8 text. Invalid bytes are empty (the caller treats that as no-error)."""
     try:
-        return "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-    except (OSError, ValueError):
+        if sys.stdin is None or sys.stdin.isatty():
+            return ""
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            raw = buf.read()
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return ""
+        text = sys.stdin.read()
+        text.encode("utf-8")  # reject surrogateescape leftovers from a text stream
+        return text
+    except (OSError, ValueError, UnicodeError):
         return ""
 
 
@@ -1146,14 +1158,15 @@ def cmd_run(ns: argparse.Namespace) -> int:
     force = bool(getattr(ns, "force_retry", False))
     store = _store(ns)
     cmd = redact_credentials(shlex_join(argv))
+    cwd = ns.cwd or os.getcwd()
     if not force:
-        blocked = refuse_entry(store, command=cmd, cwd=ns.cwd)
+        blocked = refuse_entry(store, command=cmd, cwd=cwd)
         if blocked:
             print(format_stop_line(blocked), file=sys.stderr)
             return 75
-    rc, output = run_command(argv, cwd=ns.cwd, timeout=timeout, raw=raw)
+    rc, output = run_command(argv, cwd=cwd, timeout=timeout, raw=raw)
     try:
-        after_run(store, argv, rc, output, cwd=ns.cwd, k=ns.k)
+        after_run(store, argv, rc, output, cwd=cwd, k=ns.k)
     except Exception as e:  # the wrapper must never change the command's outcome
         print(f"claimidx run: {e}", file=sys.stderr)
     return rc
