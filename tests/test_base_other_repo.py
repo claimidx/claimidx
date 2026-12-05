@@ -2,11 +2,50 @@
 
 from __future__ import annotations
 
+import io
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 from claimidx.cli import main
 from claimidx.env import last_failure
-from tests.test_base_diff import _git, _hook, _repo
+
+ERR = "AttributeError: module 'json' has no attribute 'loadz'"
+
+
+def _git(cwd: Path, *a: str) -> str:
+    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def _repo(tmp_path: Path) -> Path:
+    r = tmp_path / "r"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "a@b")
+    _git(r, "config", "user.name", "a")
+    (r / "app.py").write_text("import json\nprint(json.loadz('{}'))\n", encoding="utf-8")
+    (r / "data.bin").write_bytes(b"\x00\x01")
+    _git(r, "add", ".")
+    _git(r, "commit", "-qm", "init")
+    return r
+
+
+def _hook(db: str, r: Path, ok: bool, monkeypatch, capsys) -> str:
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "python app.py"},
+        "cwd": str(r),
+        "tool_response": (
+            {"stdout": "{}\n", "exit_code": 0}
+            if ok
+            else {"stderr": f'Traceback (most recent call last):\n  File "app.py", line 2, in <module>\n{ERR}\n', "exit_code": 1}
+        ),
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main(["--db", db, "hook"]) == 0
+    return capsys.readouterr().out
 
 
 def test_same_failure_in_another_repo_gets_that_repos_own_base(tmp_path, monkeypatch, capsys):
