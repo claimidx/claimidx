@@ -323,6 +323,11 @@ def run(store, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         if not fp or _has_secret(inc.get("fix_b"), inc.get("err"), inc.get("command"), inc.get("eval")):
             rejected += 1
             continue
+        from .localfix import tombstone_ts
+
+        tomb = tombstone_ts(store, fp)
+        if tomb and str(inc.get("ts") or "") <= tomb:
+            continue  # forgotten on this machine after that copy was kept
         local = store.get_draft(_rid(fp))
         if not _accept(local, inc):
             continue

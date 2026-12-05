@@ -509,3 +509,68 @@ def capture(
         "kept_at": str(saved.get("ts") or ""),
         "reason": "kept",
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# forget(): remove kept fixes (and their local impact rows) from this machine. Local only.
+# ---------------------------------------------------------------------------------------------
+
+_TOMB_PREFIX = "fxt_"
+_IMPACT_KINDS = ("local-fix", "local-recall", "local-recall-pass")
+
+
+def tombstone_ts(store: Any, fp: str) -> str:
+    """When `fp` was forgotten on this machine (ISO), or "". Private sync will not re-import an older copy."""
+    try:
+        data = store.get_draft(_TOMB_PREFIX + fp[:24])
+    except Exception:
+        return ""
+    return str(data.get("ts") or "") if isinstance(data, dict) and data.get("fp") == fp else ""
+
+
+def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str | None = None, store: Any = None) -> dict[str, Any]:
+    """Remove kept fixes from this machine's local fix memory, plus their ``claimidx impact`` rows.
+
+    Pick by ``fingerprint`` (the full fingerprint or a prefix of at least 8 characters), by ``repo``
+    (fixes kept in the same git repo as that path), or ``all_fixes=True``. Never touches claims, the
+    commons, the outbox or the network. Returns a JSON-safe dict; never raises on bad input.
+    """
+    base: dict[str, Any] = {"ok": True, "api": API_VERSION, "forgotten": [], "events_removed": 0}
+    fpq = str(fingerprint or "").strip().lower()
+    if not (fpq or all_fixes or repo):
+        return {**base, "ok": False, "reason": "bad-input", "error": "give a fingerprint, --repo PATH or --all"}
+    if fpq and (len(fpq) < 8 or not all(c in "0123456789abcdef" for c in fpq)):
+        return {**base, "ok": False, "reason": "bad-input", "error": "fingerprint must be hex, at least 8 characters"}
+    try:
+        st = _open_store(store)
+        rows = st.iter_drafts(_ID_PREFIX, limit=100000)
+    except Exception as e:
+        return {**base, "ok": False, "reason": "error", "error": type(e).__name__}
+    picked: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("kind") != KIND or not row.get("fp"):
+            continue
+        fp = str(row["fp"])
+        if fpq and not fp.startswith(fpq):
+            continue
+        if repo and not same_repo(repo, str(row.get("cwd") or "") or None):
+            continue
+        picked.append(row)
+    now = _iso()
+    for row in picked:
+        fp = str(row["fp"])
+        try:
+            st.delete_draft(_rid(fp))
+            tts = max(now, str(row.get("ts") or ""))  # never older than the copy it forgets
+            st.put_draft(_TOMB_PREFIX + fp[:24], fp, {"kind": "local_fix_forgotten", "fp": fp, "ts": tts}, tts)
+        except Exception:
+            continue
+        base["forgotten"].append({"fp": fp, "command": str(row.get("command") or ""), "cwd": str(row.get("cwd") or "")})
+    try:
+        fps = None if all_fixes and not fpq and not repo else {str(r["fp"])[:12] for r in picked}
+        if fps is None or fps:
+            base["events_removed"] = st.delete_events_by_fp(_IMPACT_KINDS, fps)
+    except Exception:
+        pass
+    base["reason"] = "forgotten" if base["forgotten"] or base["events_removed"] else "none"
+    return base
