@@ -920,7 +920,10 @@ def test_sync_docs_stamps_site_product_brief_and_pins():
     site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
     assert "data-cix-brief" in site
     assert f"Product brief · <span data-cix-brief>v{__version__} ·" in site
-    assert mod.site_stamp_errors(site, "docs/index.html", __version__, date(2026, 11, 12)) == []
+    # Month freshness of the live page is the deploy gate's job (as in sync_docs --check): a release stamps
+    # its own month, so a fixed reference date here must not fail on it.
+    live = [e for e in mod.site_stamp_errors(site, "docs/index.html", __version__, date(2026, 11, 12)) if "days old" not in e and "in the future" not in e]
+    assert live == []
 
     # Historical feature floors stay put; only current-release pins move.
     stale = mod.BRIEF_RE.sub(r"\1v0.0.1 · October 2026\3", site)
@@ -980,7 +983,8 @@ def test_sync_docs_stamps_copyright_year_range():
             rel = path.relative_to(ROOT).as_posix()
             tracked.append(rel)
             assert "data-cix-year" in body, rel
-            assert mod.site_stamp_errors(body, rel, __version__, date(2026, 11, 12)) == [], rel
+            live = [e for e in mod.site_stamp_errors(body, rel, __version__, date(2026, 11, 12)) if "days old" not in e and "in the future" not in e]
+            assert live == [], rel
     assert len(tracked) >= 4
 
     bare = "<span>© 2026 ClaimIDX</span>"
