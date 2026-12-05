@@ -158,7 +158,6 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         interp = interpreter_from_command(cmd, argv=argv, executed=executed, cwd=root)
         extra: dict[str, Any] | None = {"interpreter": interp} if interp else None
         recalled = None
-        prev = None
         try:
             from .localfix import episode_start, recall_fp
 
@@ -193,12 +192,6 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             # Already recalled in this episode: stay quiet about the fix, but never claim there is no prior art.
             line = REPEAT_NOTE + ("\n" + line if hits else "")
             out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s"), "repeat": True}
-        from .localfix import debug_enabled, debug_lookup
-
-        if debug_enabled():
-            dbg = debug_lookup(store, fp, err, root, prev, recalled)
-            line += "\n" + dbg
-            out["debug"] = dbg
         if emit:
             sys.stderr.write(line + "\n")
         out["advice"] = line
