@@ -339,9 +339,9 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         return 0
     recalled = None
     try:
-        from .localfix import recall
+        from .localfix import recall_fp
 
-        recalled = recall(store, q["fp"], prev=prev)
+        recalled = recall_fp(store, q["fp"], err=err, prev=prev)
     except Exception:
         recalled = None
     remember_failure(
@@ -1062,6 +1062,65 @@ def _destination_line(share: dict, claim_id: str) -> str:
         reason = share.get("reason") or share.get("hint") or (share.get("commons") or {}).get("reason") or status or "unknown"
         return f"# publish_no_share: {reason}; `claimidx share {claim_id}` publishes it"
     return f"# share: {status or 'unknown'}" + (f" ({share.get('reason') or share.get('hint')})" if share.get("reason") or share.get("hint") else "")
+
+
+def _stdin_text() -> str:
+    try:
+        return "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    except (OSError, ValueError):
+        return ""
+
+
+def cmd_recall(ns: argparse.Namespace) -> int:
+    """Local fix memory lookup: the fix you kept on this machine for this failure. 0 hit, 1 none, 2 bad input."""
+    from .localfix import recall
+
+    text = (ns.error or "").strip() or _stdin_text()
+    res = recall(text or None, command=ns.command or "", cwd=ns.cwd, store=_store(ns))
+    if getattr(ns, "fmt", "dense") == "json":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(res.get("text") or res.get("reason") or "")
+    if res.get("hit"):
+        return 0
+    return 2 if not res.get("ok") else 1
+
+
+def cmd_capture(ns: argparse.Namespace) -> int:
+    """Keep a fix on this machine for a failure (local fix memory). Never a claim, never shared."""
+    from .localfix import capture
+
+    fix = ns.fix or ""
+    if ns.fix_file:
+        try:
+            from pathlib import Path
+
+            fix = Path(ns.fix_file).read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            print(f"claimidx capture: cannot read --fix-file: {e}", file=sys.stderr)
+            return 2
+    text = (ns.error or "").strip() or _stdin_text()
+    res = capture(
+        text or None,
+        command=ns.command or "",
+        fix=fix,
+        fix_kind=ns.kind or "",
+        check=ns.check or "",
+        cwd=ns.cwd,
+        solve_s=ns.solve_s,
+        store=_store(ns),
+    )
+    if getattr(ns, "fmt", "dense") == "json":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif res.get("kept"):
+        print(
+            "CLAIMIDX the fix you remembered worked again (local only, not shared)."
+            if res.get("reused")
+            else "CLAIMIDX kept this fix on this machine (not shared)."
+        )
+    else:
+        print(f"CLAIMIDX nothing kept: {res.get('reason')}", file=sys.stderr)
+    return 0 if res.get("kept") else (1 if res.get("ok") else 2)
 
 
 def cmd_run(ns: argparse.Namespace) -> int:
@@ -2336,6 +2395,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rn.add_argument("argv", nargs=argparse.REMAINDER, help="-- <command> [args...]")
     rn.set_defaults(func=cmd_run)
+    rc_ = sub.add_parser("recall", help="local fix memory: show the fix you kept on this machine for this failure (error from the arg or stdin)")
+    rc_.add_argument("error", nargs="?", default="", help="raw error text; read from stdin when omitted")
+    rc_.add_argument("--command", default="", help="the failing command (optional)")
+    rc_.add_argument("--cwd", default=None, help="directory the command ran in (default: current directory)")
+    rc_.set_defaults(func=cmd_recall)
+    cp_ = sub.add_parser("capture", help="local fix memory: keep a fix on this machine for a failure (never a claim, never shared)")
+    cp_.add_argument("error", nargs="?", default="", help="raw error text the command printed before the fix; read from stdin when omitted")
+    cp_.add_argument("--command", default="", help="the command that failed")
+    cp_.add_argument("--fix", default="", help="what fixed it: a pin like pkg==1.2.3, a config line, or a short diff")
+    cp_.add_argument("--fix-file", default=None, help="read the fix (for example a diff) from this file")
+    cp_.add_argument("--kind", choices=["pin", "patch", "config", "constraint", "cmd"], default="", help="fix kind (guessed when omitted)")
+    cp_.add_argument("--check", default="", help="the command that passes now")
+    cp_.add_argument("--cwd", default=None, help="directory the command ran in (default: current directory)")
+    cp_.add_argument("--solve-s", type=int, default=None, help="seconds it took to solve (optional)")
+    cp_.set_defaults(func=cmd_capture)
     ds = sub.add_parser(
         "distinct",
         help="compare two command outputs: exit 0 if they differ, 1 if identical, 2 if either is empty",

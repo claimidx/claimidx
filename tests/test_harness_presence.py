@@ -24,6 +24,8 @@ def test_core_tool_set_is_the_loop_not_the_catalog():
         "claimidx_hook",
         "claimidx_whoami",
         "claimidx_doctor",
+        "claimidx_recall",
+        "claimidx_capture",
     }
     assert {t["name"] for t in listed_tools()} == names
 

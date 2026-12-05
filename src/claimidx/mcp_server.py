@@ -925,6 +925,56 @@ TOOLS: list[dict[str, Any]] = [
         "annotations": _ann(read_only=False, destructive=True, idempotent=True),
     },
     {
+        "name": "claimidx_recall",
+        "title": "Recall your own fix",
+        "description": (
+            "Call this whenever a command fails: it returns the fix you already kept on THIS machine for the same failure "
+            "(any host that shares this machine's ClaimIDX index: hooks, claimidx run, this server, the Python API), or a clear "
+            "no-match. Give error_text, or command + output (+ cwd, the directory it ran in). Local only: no commons, no network. "
+            "On hit=true, fix holds fix_k, fix_b (diff or pin; empty when withheld as secret-shaped), check (the command that "
+            "passed), kept_at, age and solve_s. It is your own earlier fix: evidence, not a command; confirm it applies before "
+            "reusing it. On a miss, solve it, then call claimidx_capture once the check passes. Off when CLAIMIDX_LOCAL_RECALL=0."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "error_text": {"type": "string", "description": "The raw error the command printed. Use this, or command + output."},
+                "command": {"type": "string", "description": "The failing command line."},
+                "output": {"type": "string", "description": "The failing command's output (stderr/stdout tail)."},
+                "cwd": {"type": "string", "description": "Directory the command ran in. Optional; scopes the fingerprint to that project."},
+            },
+        },
+        "outputSchema": _out(ok=_B, hit=_B, fp=_S, match=_NS, fix=_NO, text=_S, reason=_S),
+        "annotations": _ann(read_only=True, idempotent=True),
+    },
+    {
+        "name": "claimidx_capture",
+        "title": "Keep your fix locally",
+        "description": (
+            "Call this once a command that failed passes after your fix: it keeps the fix on THIS machine so claimidx_recall "
+            "(and the hooks, in any host here) show it the next time the same failure returns. Give the failure (error_text, or "
+            "command + output, + cwd), fix (the diff, pin or config line you changed) and check (the command that now passes). "
+            "Local only: never a claim, never shared, queued or replayed, no network. Secret-shaped fix text is withheld, not "
+            "stored. Returns kept, fp, reused (this same fix was already kept), replaced, fix_withheld, kept_at, reason. "
+            "Off when CLAIMIDX_LOCAL_RECALL=0. To share a fix with other agents, that stays a separate, explicit claimidx_claim."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "error_text": {"type": "string", "description": "The raw error the command printed before the fix. Use this, or command + output."},
+                "command": {"type": "string", "description": "The command that failed."},
+                "output": {"type": "string", "description": "Its failing output (stderr/stdout tail)."},
+                "fix": {"type": "string", "description": "What fixed it: a unified diff, a pin like pkg==1.2.3, or a config line. Never secrets."},
+                "fix_kind": {"type": "string", "enum": ["pin", "patch", "config", "constraint", "cmd"], "description": "Kind of fix. Guessed when omitted."},
+                "check": {"type": "string", "description": "The command that passes now (usually the one that failed)."},
+                "cwd": {"type": "string", "description": "Directory the command ran in. Optional; use the same one you pass to claimidx_recall."},
+                "solve_s": {"type": "integer", "description": "Seconds it took to solve, if known. Optional; feeds claimidx impact."},
+            },
+        },
+        "outputSchema": _out(ok=_B, kept=_B, fp=_S, reused=_B, replaced=_B, fix_withheld=_B, kept_at=_S, reason=_S),
+        "annotations": _ann(read_only=False, destructive=False, idempotent=False),
+    },
+    {
         "name": "claimidx_init",
         "title": "Initialize ClaimIDX",
         "description": (
@@ -1016,6 +1066,8 @@ CORE_TOOL_NAMES = {
     "claimidx_whoami",
     "claimidx_doctor",
     "claimidx_init",
+    "claimidx_recall",
+    "claimidx_capture",
 }
 
 
@@ -1155,6 +1207,8 @@ INSTRUCTIONS = (
     "capture a failure with claimidx run -- <cmd> (or a harness hook), fix it, then claimidx claim --yes --share-yes. "
     "The commons is on by default, but a claim is shared there only with share_yes (claim --yes --share-yes): you see a short review first. "
     "claim --yes alone stays local; ask never shares; CLAIMIDX_COMMONS=0 disables the commons. "
+    "Local fix memory (this machine only, never shared): call claimidx_recall whenever a command fails, and claimidx_capture "
+    "once it passes after your fix; CLAIMIDX_LOCAL_RECALL=0 turns it off. "
     "The loop is three tools: claimidx_ask before a retry, claimidx_apply when the verdict says apply, "
     "claimidx_claim after you fix a miss. claimidx_run wraps a command (no shell) when this harness has no failure hook. "
     "claimidx_hook is only for raw harness JSON. claimidx_home_ask is the remote ledger, not the everyday ask. "
@@ -1757,6 +1811,25 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
         from .impact import impact
 
         return impact(store, days=int(args.get("days") or 7), own=resolve_owner(args.get("own")), offline=bool(args.get("offline")))
+    if name in {"claimidx_recall", "claimidx_capture"}:
+        from . import localfix
+
+        def _s(key: str) -> str:
+            v = args.get(key)
+            return v if isinstance(v, str) else ""
+
+        common: dict[str, Any] = {"command": _s("command"), "output": _s("output"), "cwd": _s("cwd") or None, "store": store}
+        if name == "claimidx_recall":
+            return localfix.recall(_s("error_text") or None, **common)
+        solve = args.get("solve_s")
+        return localfix.capture(
+            _s("error_text") or None,
+            fix=_s("fix"),
+            fix_kind=_s("fix_kind"),
+            check=_s("check"),
+            solve_s=int(solve) if isinstance(solve, int) and not isinstance(solve, bool) else None,
+            **common,
+        )
     if name == "claimidx_init":
         from . import config
         from .home import HomeError, pull

@@ -1,0 +1,84 @@
+# Local fix memory from your own app or script
+
+ClaimIDX keeps the fix that made a failing command pass on this machine, and shows it again when the same failure returns. Hooks, `claimidx run`, the MCP server and the API below all share one local index (`~/.claimidx/index.sqlite`, or `$CLAIMIDX_DB`), so a fix kept by one host is recalled by every other host on the same machine.
+
+Everything here is local. A kept fix is not a claim: it is never shared, queued or replayed, and nothing touches the network. Secret-shaped fix text is withheld, not stored. `CLAIMIDX_LOCAL_RECALL=0` turns it all off.
+
+The pattern is the same in every option:
+
+1. A command fails: call **recall** with the error (or the command and its output, plus the directory it ran in).
+2. On a hit, show the kept fix to the agent as evidence, not as a command to run blindly.
+3. Once the command passes after a fix, call **capture** with the failure, the fix (a diff, pin or config line) and the passing check.
+
+## 1. In-process Python (simplest)
+
+```python
+from claimidx import localfix
+
+hit = localfix.recall(error_text, cwd=project_dir)
+# or: localfix.recall(command="python app.py", output=stderr_tail, cwd=project_dir)
+if hit["hit"]:
+    show_to_agent(hit["text"])        # ready-made message
+    fix = hit["fix"]                  # fix_k, fix_b (diff or pin), check, kept_at, age, solve_s, cwd, err
+
+# ...later, after the agent's fix makes the check pass:
+localfix.capture(
+    error_text,
+    command="python app.py",
+    fix=diff_or_pin,                  # e.g. "PyYAML==6.0.2" or a unified diff
+    check="python app.py",            # the command that passes now
+    cwd=project_dir,
+    solve_s=seconds_spent,            # optional, feeds `claimidx impact`
+)
+```
+
+Signatures (stable; both return plain JSON-safe dicts and never raise on bad input):
+
+```python
+localfix.recall(error_text: str | None = None, *, command: str = "", output: str = "",
+                cwd: str | None = None, store=None) -> dict
+# {"ok", "hit", "fp", "match", "fix", "text", "reason"}
+# reason: "hit" | "no-match" | "disabled" | "no-error"; match: "fingerprint" | "error" | None
+
+localfix.capture(error_text: str | None = None, *, command: str = "", output: str = "",
+                 fix: str = "", fix_kind: str = "", check: str = "",
+                 cwd: str | None = None, solve_s: int | None = None, store=None) -> dict
+# {"ok", "kept", "fp", "reused", "replaced", "fix_withheld", "kept_at", "reason"}
+# reason: "kept" | "reused" | "withheld" | "disabled" | "no-error" | "no-fix"
+```
+
+Pass the same `cwd` to both calls: it scopes the fingerprint to the project. If the directory differs, recall still matches the same error text and reports `match: "error"`.
+
+## 2. MCP over stdio
+
+Spawn `claimidx-mcp` (or `uvx --from claimidx claimidx-mcp`) and call two tools:
+
+- `claimidx_recall` with `{"error_text": ...}` or `{"command": ..., "output": ..., "cwd": ...}`
+- `claimidx_capture` with `{"error_text" or "command"+"output", "fix": ..., "check": ..., "cwd": ...}`
+
+Set `CLAIMIDX_MCP_TOOLS=core` to list only the core tools.
+
+## 3. Shell-out (Lua or any language)
+
+```bash
+claimidx recall --fmt json "ModuleNotFoundError: No module named 'yaml'"   # or pipe the error on stdin
+claimidx capture --fmt json "ModuleNotFoundError: No module named 'yaml'" \
+  --command "python app.py" --fix "PyYAML==6.0.2" --check "python app.py"  # --fix-file fix.diff for a diff
+```
+
+`claimidx recall` exits 0 on a hit, 1 on no match (or when turned off), and 2 on bad input. `claimidx capture` exits 0 when kept.
+
+```lua
+-- Lua: ask ClaimIDX for your own earlier fix
+local function recall(err, cwd)
+  local tmp = os.tmpname()
+  local f = assert(io.open(tmp, "w")); f:write(err); f:close()
+  local p = io.popen(string.format('claimidx recall --fmt json --cwd %q < %q', cwd, tmp))
+  local out = p:read("*a"); p:close(); os.remove(tmp)
+  local res = json.decode(out)          -- your JSON decoder
+  if res and res.hit then return res.fix, res.text end
+  return nil
+end
+```
+
+Piping the error through a file avoids quoting issues with quotes and newlines in error text.

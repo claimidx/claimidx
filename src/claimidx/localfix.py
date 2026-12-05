@@ -115,21 +115,49 @@ def episode_recalled(prev: dict[str, Any] | None, fp: str, *, now: float | None 
     return ts if ts and now - ts <= _EPISODE_S else None
 
 
-def recall(store, fp: str, *, prev: dict[str, Any] | None = None, now: float | None = None) -> dict[str, Any] | None:
-    """The stored fix for this fingerprint, or None. `repeat` is true inside an episode already recalled."""
-    if not enabled() or not fp:
-        return None
+def _same_error(stored: str, err: str) -> bool:
+    from .fingerprint import normalize_error
+    from .security import redact
+
+    a = normalize_error(stored or "")
+    return bool(a) and a == normalize_error(redact(err or "")[:280])
+
+
+def _lookup(store, fp: str, err: str = "") -> tuple[dict[str, Any] | None, str]:
+    """The kept record for `fp`, else one whose stored error normalizes the same (another cwd or host). Read-only."""
     try:
-        data = store.get_draft(_rid(fp))
+        data = store.get_draft(_rid(fp)) if fp else None
     except Exception:
+        data = None
+    if data and data.get("kind") == KIND and data.get("fp") == fp:
+        return data, "fingerprint"
+    if not err:
+        return None, ""
+    try:
+        rows = store.iter_drafts(_ID_PREFIX)
+    except Exception:
+        return None, ""
+    for row in rows:
+        if row.get("kind") == KIND and _same_error(str(row.get("err") or ""), err):
+            return row, "error"
+    return None, ""
+
+
+def recall_fp(store, fp: str, *, err: str = "", prev: dict[str, Any] | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """Hook/run path: the stored fix for this fingerprint (or the same error text), or None.
+
+    `repeat` is true inside an episode already recalled. Hosts should call :func:`recall` instead.
+    """
+    if not enabled() or not (fp or err):
         return None
-    if not data or data.get("kind") != KIND or data.get("fp") != fp:
+    data, via = _lookup(store, fp, err)
+    if not data:
         return None
     now = time.time() if now is None else now
     again = episode_recalled(prev, fp, now=now)
     if again is None:
-        _log(store, "local-recall", fp, {"solve_s": int(data.get("solve_s") or 0)})
-    return {**data, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+        _log(store, "local-recall", str(data.get("fp") or fp), {"solve_s": int(data.get("solve_s") or 0), "via": via})
+    return {**data, "match": via, "recalled_ts": again if again is not None else now, "repeat": again is not None}
 
 
 def _age(ts_iso: str, now: float) -> str:
@@ -171,3 +199,206 @@ def kept_line(kept: dict[str, Any]) -> str:
     if kept.get("reused"):
         return "CLAIMIDX the fix you remembered worked again (local only, not shared)."
     return "CLAIMIDX kept this fix on this machine (not shared): if this error comes back you will see it."
+
+
+# ---------------------------------------------------------------------------------------------
+# Stable host API: recall() and capture(). Every host on one machine (hooks, `claimidx run`, MCP
+# claimidx_recall / claimidx_capture, `claimidx recall`, an in-process app) reads and writes the same
+# local index, so a fix kept in one host comes back in another. Both return plain JSON-safe dicts,
+# never raise on bad input, never create a claim, and never touch the outbox, share path or network.
+# ---------------------------------------------------------------------------------------------
+
+API_VERSION = 1
+
+
+def _open_store(store: Any = None) -> Any:
+    if store is not None:
+        return store
+    from .store import Store
+
+    return Store(os.environ.get("CLAIMIDX_DB") or None)
+
+
+def failure_key(error_text: str | None = None, *, command: str = "", output: str = "", cwd: str | None = None) -> dict[str, Any] | None:
+    """Fingerprint a failure the same way the hook and `claimidx run` do. None when there is no error text.
+
+    Pass the raw error (``error_text``), or the failing ``command`` and its ``output``. ``cwd`` is the
+    project directory the command ran in (defaults to the current directory): it picks the ecosystem the
+    fingerprint is scoped to.
+    """
+    from .env import deps_from_traceback, infer_env
+    from .fingerprint import classify, fingerprint
+    from .hook import _first_err_line
+    from .security import redact, redact_credentials
+
+    body = redact(str(error_text if error_text else output or ""))
+    if not body.strip():
+        return None
+    err = _first_err_line(body) or next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    if not err:
+        return None
+    root = cwd or os.getcwd()
+    try:
+        guess = infer_env(root, err=err)
+    except Exception:
+        guess = {"eco": "", "rt": ""}
+    try:
+        dep = list(deps_from_traceback(body, root, guess.get("eco") or "") or [])
+    except Exception:
+        dep = []
+    cls = classify(err)
+    fp = fingerprint(err=err, cls=cls, eco=guess.get("eco") or "", rt=guess.get("rt") or "", dep=dep)
+    return {"fp": fp, "err": err[:280], "cls": cls, "eco": guess.get("eco") or "", "command": redact_credentials(command or "")[:400], "cwd": root}
+
+
+def _fix_view(data: dict[str, Any], *, now: float) -> dict[str, Any]:
+    return {
+        "fix_k": str(data.get("fix_k") or ""),
+        "fix_b": str(data.get("fix_b") or ""),
+        "fix_withheld": bool(data.get("fix_withheld")),
+        "check": str(data.get("eval") or data.get("command") or ""),
+        "command": str(data.get("command") or ""),
+        "cwd": str(data.get("cwd") or ""),
+        "err": str(data.get("err") or ""),
+        "kept_at": str(data.get("ts") or ""),
+        "age": _age(str(data.get("ts") or ""), now),
+        "solve_s": int(data.get("solve_s") or 0),
+    }
+
+
+def recall(
+    error_text: str | None = None,
+    *,
+    command: str = "",
+    output: str = "",
+    cwd: str | None = None,
+    store: Any = None,
+) -> dict[str, Any]:
+    """Look up a fix you already kept on this machine for this failure.
+
+    Call it whenever a command fails. Give ``error_text``, or ``command`` + ``output`` (+ ``cwd``).
+
+    Returns ``{"ok", "hit", "fp", "match", "fix", "text", "reason"}``. On a hit, ``fix`` holds
+    ``fix_k``, ``fix_b`` (the diff or pin, empty when it was withheld as secret-shaped), ``check``
+    (the command that passed), ``kept_at`` (ISO time), ``age``, ``solve_s``, ``cwd`` and ``err``;
+    ``match`` is ``"fingerprint"`` or ``"error"`` (same error text from another directory). On a miss,
+    ``hit`` is false and ``reason`` is ``"no-match"``, ``"disabled"`` (``CLAIMIDX_LOCAL_RECALL=0``) or
+    ``"no-error"``. Local only: it writes nothing but a local counter event.
+    """
+    base: dict[str, Any] = {"ok": True, "hit": False, "fp": "", "match": None, "fix": None, "text": "", "reason": ""}
+    if not enabled():
+        return {**base, "reason": "disabled", "text": "Local fix memory is off (CLAIMIDX_LOCAL_RECALL=0)."}
+    try:
+        key = failure_key(error_text, command=command, output=output, cwd=cwd)
+    except Exception as e:  # never raise into a host
+        return {**base, "ok": False, "reason": "error", "text": f"could not read the failure: {type(e).__name__}"}
+    if not key:
+        return {**base, "ok": False, "reason": "no-error", "text": "Give error_text, or command and output."}
+    base["fp"] = key["fp"]
+    try:
+        st = _open_store(store)
+        got = recall_fp(st, key["fp"], err=key["err"])
+    except Exception as e:
+        return {**base, "ok": False, "reason": "error", "text": f"local index unavailable: {type(e).__name__}"}
+    if not got:
+        return {**base, "reason": "no-match", "text": "No fix kept on this machine for this failure. Solve it, then capture the fix once the check passes."}
+    now = time.time()
+    return {
+        **base,
+        "hit": True,
+        "match": got.get("match") or "fingerprint",
+        "fix": _fix_view(got, now=now),
+        "text": format_recall(got, now=now),
+        "reason": "hit",
+    }
+
+
+def _guess_kind(fix: str) -> str:
+    s = fix.lstrip()
+    if s.startswith(("diff --git", "--- ", "@@")) or any(ln.startswith(("+", "-")) for ln in fix.splitlines()[:40]):
+        return "patch"
+    if any(op in s for op in ("==", ">=", "<=", "~=")) and "\n" not in s.strip():
+        return "pin"
+    return "config"
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def capture(
+    error_text: str | None = None,
+    *,
+    command: str = "",
+    output: str = "",
+    fix: str = "",
+    fix_kind: str = "",
+    check: str = "",
+    cwd: str | None = None,
+    solve_s: int | None = None,
+    store: Any = None,
+) -> dict[str, Any]:
+    """Keep a fix on this machine once the failing command passes. Never a claim, never shared.
+
+    Give the failure (``error_text``, or ``command`` + ``output``), the ``fix`` (a diff, pin or config
+    line), and ``check``: the command that now passes. ``fix_kind`` is one of pin, patch, config,
+    constraint, cmd (guessed when omitted). Secret-shaped fix text is withheld, not stored.
+
+    Returns ``{"ok", "kept", "fp", "reused", "replaced", "fix_withheld", "kept_at", "reason"}``.
+    ``reason`` is ``"kept"``, ``"reused"`` (the same fix was already kept: counted as the memory
+    working again), ``"withheld"`` (secret-shaped fix text; an earlier kept fix stays), ``"disabled"``,
+    ``"no-error"`` or ``"no-fix"``.
+    """
+    base: dict[str, Any] = {"ok": True, "kept": False, "fp": "", "reused": False, "replaced": False, "fix_withheld": False, "kept_at": "", "reason": ""}
+    if not enabled():
+        return {**base, "reason": "disabled"}
+    if not (str(fix or "").strip() or str(check or "").strip()):
+        return {**base, "ok": False, "reason": "no-fix"}
+    try:
+        key = failure_key(error_text, command=command, output=output, cwd=cwd)
+    except Exception as e:
+        return {**base, "ok": False, "reason": "error", "error": type(e).__name__}
+    if not key:
+        return {**base, "ok": False, "reason": "no-error"}
+    fp = key["fp"]
+    base["fp"] = fp
+    from .security import redact_credentials
+
+    now = time.time()
+    try:
+        st = _open_store(store)
+        prior = st.get_draft(_rid(fp))
+    except Exception as e:
+        return {**base, "ok": False, "reason": "error", "error": type(e).__name__}
+    prior = prior if isinstance(prior, dict) and prior.get("kind") == KIND else None
+    fix_text = str(fix or "")
+    if prior and fix_text.strip() and _norm(prior.get("fix_b") or "") == _norm(redact_credentials(fix_text)[:_FIX_CAP]):
+        _log(st, "local-recall-pass", fp, {"recall_to_pass_s": 0, "solve_s": int(prior.get("solve_s") or 0), "via": "capture"})
+        return {**base, "kept": True, "reused": True, "kept_at": str(prior.get("ts") or ""), "reason": "reused"}
+    if prior and str(prior.get("fix_b") or "").strip() and fix_text.strip():
+        from .security import SecretError, reject_secrets
+
+        try:
+            reject_secrets(fix_text)
+        except SecretError:
+            # Never trade a kept fix for a withheld one.
+            return {**base, "fix_withheld": True, "kept_at": str(prior.get("ts") or ""), "reason": "withheld"}
+    started = now - max(0, int(solve_s)) if solve_s is not None else now
+    rec = {"fp": fp, "err": key["err"], "command": key["command"] or str(command or ""), "cwd": key["cwd"], "first_ts": started}
+    draft = {
+        "ok": True,
+        "fix_k": fix_kind or (_guess_kind(fix_text) if fix_text.strip() else ""),
+        "fix_b": fix_text,
+        "eval": redact_credentials(str(check or ""))[:400],
+    }
+    saved = record_fix(st, rec, draft, str(command or check or ""), now=now)
+    if not saved:
+        return {**base, "ok": False, "reason": "error", "error": "store"}
+    return {
+        **base,
+        "kept": True,
+        "replaced": prior is not None,
+        "fix_withheld": bool(saved.get("fix_withheld")),
+        "kept_at": str(saved.get("ts") or ""),
+        "reason": "kept",
+    }
