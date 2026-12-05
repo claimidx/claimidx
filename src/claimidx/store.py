@@ -65,6 +65,32 @@ class Store:
         finally:
             con.close()
 
+    @staticmethod
+    def _canon_loop_tasks(con: sqlite3.Connection) -> None:
+        """Rewrite loop tasks written by 0.7.33 and earlier (Windows cwd in mixed case) to the canonical form, so a
+        loop in progress across an upgrade keeps its count. POSIX tasks are already canonical and never touched.
+        Never raises: the loop guard must not break opening the index."""
+        try:
+            from .loopkey import canon_path
+
+            rows = con.execute(
+                "SELECT key, task, last_seen, tries FROM loop_entries WHERE substr(task, 2, 1) = ':' OR substr(task, 1, 2) = char(92, 92)"
+            ).fetchall()
+            for key, task, last_seen, tries in rows:
+                root, sep, extra = str(task).partition("\n")
+                new = canon_path(root) + sep + extra
+                if new == task:
+                    continue
+                clash = con.execute("SELECT last_seen, tries FROM loop_entries WHERE key=? AND task=?", (key, new)).fetchone()
+                if clash and (str(clash[0]), int(clash[1])) >= (str(last_seen), int(tries)):
+                    con.execute("DELETE FROM loop_entries WHERE key=? AND task=?", (key, task))
+                    continue
+                if clash:
+                    con.execute("DELETE FROM loop_entries WHERE key=? AND task=?", (key, new))
+                con.execute("UPDATE loop_entries SET task=? WHERE key=? AND task=?", (new, key, task))
+        except Exception:
+            pass
+
     def _init(self) -> None:
         with self._conn() as con:
             self._migrate_v01(con)
@@ -127,6 +153,7 @@ class Store:
                 """
             )
             con.execute("CREATE INDEX IF NOT EXISTS idx_loop_task ON loop_entries(task, last_seen)")
+            self._canon_loop_tasks(con)
             con.execute(
                 """
                 CREATE TABLE IF NOT EXISTS fp_alias (

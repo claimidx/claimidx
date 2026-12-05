@@ -37,7 +37,7 @@ Signatures (stable; both return plain JSON-safe dicts and never raise on bad inp
 ```python
 localfix.recall(error_text: str | None = None, *, command: str = "", output: str = "",
                 cwd: str | None = None, store=None) -> dict
-# {"ok", "hit", "fp", "match", "strength", "fix", "text", "reason"}
+# {"ok", "hit", "fp", "kept_fp", "match", "strength", "fix", "text", "reason"}
 # reason: "hit" | "no-match" | "disabled" | "no-error"; match: "fingerprint" | "error" | None; strength: "exact" | "weak" | None
 
 localfix.capture(error_text: str | None = None, *, command: str = "", output: str = "",

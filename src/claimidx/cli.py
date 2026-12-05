@@ -1215,6 +1215,8 @@ def cmd_forget(ns: argparse.Namespace) -> int:
         for r in res["forgotten"]:
             print(f"forgot {r['fp'][:12]}  {r['command']}")
         print(f"CLAIMIDX forgot {len(res['forgotten'])} kept fix(es) on this machine, removed {res['events_removed']} impact row(s). Local only.")
+        if res.get("hint"):
+            print(f"claimidx forget: {res['hint']}", file=sys.stderr)
     if not res.get("ok"):
         return 2
     return 0 if res.get("reason") == "forgotten" else 1
@@ -2044,12 +2046,21 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
         not vf["version_mismatch"],
         "ok" if not vf["version_mismatch"] else f"{vf['package_version']} != {vf['server_info_version']}",
     )
-    add("config", config.config_path().exists(), str(config.config_path()))
-    add("identity", me["did"] not in ("did:claimidx:anon", "anon"), me["did"])
+    n_claims = int(store.stats().get("n", 0))
+    fresh = n_claims == 0  # nothing ingested yet: not set up is a warning, not a failure
+
+    def add_setup(name: str, ok: bool, detail: str) -> None:
+        if not ok and fresh:
+            checks.append({"name": name, "ok": True, "warn": True, "detail": f"{detail} (fresh install: run claimidx init)"})
+        else:
+            add(name, ok, detail)
+
+    add_setup("config", config.config_path().exists(), str(config.config_path()))
+    add_setup("identity", me["did"] not in ("did:claimidx:anon", "anon"), me["did"])
     add("roster", True, f"{me.get('agent')} listed={bool(me.get('listed'))} (optional)")
     add("db", store.path.exists(), str(store.path))
     stats = store.stats()
-    add("claims", stats.get("n", 0) > 0, json.dumps(stats))
+    add_setup("claims", stats.get("n", 0) > 0, json.dumps(stats))
     cwd = (getattr(ns, "cwd", None) or "").strip()
     if cwd:
         from pathlib import Path as _Path
@@ -2261,10 +2272,12 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
     leftovers = leftover_report()
     add("pip-leftovers", leftovers["ok"], leftovers["detail"])
     ok = all(c["ok"] for c in checks)
+    warnings = [c["name"] for c in checks if c.get("warn")]
     # Match MCP claimidx_doctor: lift the version trio to the top level.
     # pip_leftovers is additive; the trio keys are unchanged.
     body = {
         "ok": ok,
+        "warnings": warnings,
         "package_version": vf["package_version"],
         "server_info_version": vf["server_info_version"],
         "version_mismatch": vf["version_mismatch"],

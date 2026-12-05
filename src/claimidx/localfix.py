@@ -236,6 +236,10 @@ def work_root(cwd: str | None) -> str:
     from .loopkey import _norm_task_root
 
     start = _norm_task_root(cwd)
+    from .loopkey import _is_win_path
+
+    if _is_win_path(start) and os.name != "nt":
+        return start  # a Windows path seen from another OS: there is no tree here to probe
     try:
         probe = Path(start)
         if probe.is_file():
@@ -267,7 +271,9 @@ def same_repo(cwd_a: str | None, cwd_b: str | None) -> bool:
     a, b = work_root(cwd_a), work_root(cwd_b)
     if not a or not b:
         return False
-    return os.path.normcase(os.path.normpath(a)).rstrip("\\/") == os.path.normcase(os.path.normpath(b)).rstrip("\\/")
+    from .loopkey import canon_path
+
+    return canon_path(a) == canon_path(b)
 
 
 def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict[str, Any] | None, str]:
@@ -467,6 +473,7 @@ def failure_key(error_text: str | None = None, *, command: str = "", output: str
 
 def _fix_view(data: dict[str, Any], *, now: float) -> dict[str, Any]:
     return {
+        "fp": str(data.get("fp") or ""),  # the kept record's own fingerprint: what `claimidx forget` matches
         "fix_k": str(data.get("fix_k") or ""),
         "fix_b": str(data.get("fix_b") or ""),
         "fix_withheld": bool(data.get("fix_withheld")),
@@ -527,6 +534,7 @@ def recall(
         "hit": True,
         "match": match,
         "strength": strength,
+        "kept_fp": str(got.get("fp") or ""),  # on a weak match `fp` is this failure's, `kept_fp` is the kept fix's
         "fix": _fix_view(got, now=now),
         "text": format_recall(got, now=now),
         "reason": "hit",
@@ -659,6 +667,8 @@ def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str
     fpq = str(fingerprint or "").strip().lower()
     if not (fpq or all_fixes or repo):
         return {**base, "ok": False, "reason": "bad-input", "error": "give a fingerprint, --repo PATH or --all"}
+    if sum(map(bool, (fpq, all_fixes, repo))) > 1:
+        return {**base, "ok": False, "reason": "bad-input", "error": "pick one of a fingerprint, --repo PATH or --all"}
     if fpq and (len(fpq) < 8 or not all(c in "0123456789abcdef" for c in fpq)):
         return {**base, "ok": False, "reason": "bad-input", "error": "fingerprint must be hex, at least 8 characters"}
     try:
@@ -693,4 +703,15 @@ def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str
     except Exception:
         pass
     base["reason"] = "forgotten" if base["forgotten"] or base["events_removed"] else "none"
+    if base["reason"] == "none":
+        kept = [str(r["fp"]) for r in rows if r.get("kind") == KIND and r.get("fp")]
+        base["kept_total"] = len(kept)
+        base["kept_fps"] = [fp[:12] for fp in kept[:10]]
+        if not kept:
+            base["hint"] = "no fixes are kept on this machine (a synced machine only has them after `claimidx sync-private run`)"
+        elif fpq:
+            base["hint"] = (
+                f"{len(kept)} kept fix(es) on this machine, none starts with {fpq}; "
+                "use `kept_fps` here, `claimidx recall --json` (`kept_fp`) or `claimidx sync-private preview`"
+            )
     return base

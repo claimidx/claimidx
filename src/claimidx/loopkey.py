@@ -62,10 +62,16 @@ def loop_key(first_err: str | None, command: str | None, rc: int | None, last_li
 _WIN_DRIVE = re.compile(r"^([A-Za-z]):([/\\])")
 
 
+def _is_win_path(raw: str) -> bool:
+    """A Windows drive path or UNC path, seen from any OS."""
+    return bool(_WIN_DRIVE.match(raw)) or raw.startswith("\\\\")
+
+
 def _norm_task_root(cwd: str | None) -> str:
     raw = cwd or os.getcwd()
-    # Preserve Windows-looking paths on any OS and uppercase the drive letter so
-    # c:\foo and C:\foo share one loop task key.
+    if raw.startswith("\\\\"):
+        return raw.replace("/", "\\")  # UNC: keep as is
+    # Preserve Windows-looking paths on any OS and uppercase the drive letter (display form).
     m = _WIN_DRIVE.match(raw)
     if m:
         rest = raw[2:].replace("/", "\\")
@@ -77,9 +83,31 @@ def _norm_task_root(cwd: str | None) -> str:
     return root
 
 
+def canon_path(path: str | None) -> str:
+    """One comparison form for a working directory: absolute, normalized, case-folded on Windows.
+
+    ``c:\\users\\Me\\repo``, ``C:/Users/me/repo/`` and ``C:\\USERS\\ME\\REPO`` are the same
+    directory on Windows (the file system ignores case), so they share one form. On Windows the
+    path is also resolved (short 8.3 names, ``subst`` drives). POSIX paths keep their case.
+    """
+    import ntpath
+
+    raw = _norm_task_root(path)
+    if os.name == "nt":
+        try:
+            raw = os.path.realpath(raw)
+        except OSError:
+            pass
+    if _is_win_path(raw) or os.name == "nt":
+        out = ntpath.normcase(ntpath.normpath(raw))
+        return out if len(out) <= 3 else out.rstrip("\\")
+    out = os.path.normpath(raw)
+    return out if len(out) <= 1 else out.rstrip("/")
+
+
 def loop_task(cwd: str | None = None) -> str:
-    """Scope a loop entry: absolute cwd, plus CLAIMIDX_TASK or CLAIMIDX_SESSION when set."""
-    root = _norm_task_root(cwd)
+    """Scope a loop entry: canonical absolute cwd, plus CLAIMIDX_TASK or CLAIMIDX_SESSION when set."""
+    root = canon_path(cwd)
     extra = (os.environ.get("CLAIMIDX_TASK") or os.environ.get("CLAIMIDX_SESSION") or "").strip()
     return f"{root}\n{extra}"[:1000] if extra else root[:1000]
 
