@@ -303,8 +303,13 @@ def run_upgrade(
     windows: bool | None = None,
     processes: list[dict[str, str]] | None = None,
     executable: str | None = None,
+    capture: bool = False,
 ) -> dict[str, Any]:
-    """Plan or run an upgrade. Never spawns pip on Windows. Never raises for process listing."""
+    """Plan or run an upgrade. Never spawns pip on Windows. Never raises for process listing.
+
+    ``capture=True`` (``claimidx upgrade --json``) collects pip's output into ``stdout``/``stderr`` instead of
+    letting it reach the terminal, so the JSON on stdout stays the only thing there.
+    """
     win = os.name == "nt" if windows is None else bool(windows)
     running = mcp_is_running(processes)
     installer = detect_installer(executable)
@@ -344,7 +349,12 @@ def run_upgrade(
         return result
     # POSIX + --yes + not dry-run: spawn pip in a child of this interpreter.
     try:
-        proc = subprocess.run(argv, check=False)
+        if capture:
+            proc = subprocess.run(argv, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            result["stdout"] = (proc.stdout or "")[-20000:]
+            result["stderr"] = (proc.stderr or "")[-20000:]
+        else:
+            proc = subprocess.run(argv, check=False)
         result["ran_pip"] = True
         result["rc"] = int(proc.returncode)
     except OSError as e:
