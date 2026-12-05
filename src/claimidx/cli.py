@@ -1171,6 +1171,24 @@ def cmd_sync_private(ns: argparse.Namespace) -> int:
         return 2
 
 
+def cmd_forget(ns: argparse.Namespace) -> int:
+    """Remove kept fixes from this machine's local fix memory and their impact rows. 0 removed, 1 none, 2 bad input."""
+    from .localfix import forget
+
+    res = forget(ns.fingerprint or None, all_fixes=bool(ns.all), repo=ns.repo, store=_store(ns))
+    if getattr(ns, "fmt", "dense") == "json":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    elif not res.get("ok"):
+        print(f"claimidx forget: {res.get('error') or res.get('reason')}", file=sys.stderr)
+    else:
+        for r in res["forgotten"]:
+            print(f"forgot {r['fp'][:12]}  {r['command']}")
+        print(f"CLAIMIDX forgot {len(res['forgotten'])} kept fix(es) on this machine, removed {res['events_removed']} impact row(s). Local only.")
+    if not res.get("ok"):
+        return 2
+    return 0 if res.get("reason") == "forgotten" else 1
+
+
 def cmd_capture(ns: argparse.Namespace) -> int:
     """Keep a fix on this machine for a failure (local fix memory). Never a claim, never shared."""
     from .localfix import capture
@@ -2496,6 +2514,11 @@ def build_parser() -> argparse.ArgumentParser:
     cp_.add_argument("--cwd", default=None, help="directory the command ran in (default: current directory)")
     cp_.add_argument("--solve-s", type=int, default=None, help="seconds it took to solve (optional)")
     cp_.set_defaults(func=cmd_capture)
+    fg_ = sub.add_parser("forget", help="local fix memory: remove kept fixes on this machine and their impact rows (never the commons)")
+    fg_.add_argument("fingerprint", nargs="?", default="", help="fingerprint or a prefix of at least 8 characters")
+    fg_.add_argument("--repo", default=None, help="forget every fix kept in the same git repo as this path")
+    fg_.add_argument("--all", action="store_true", help="forget every kept fix on this machine and all local recall/impact rows")
+    fg_.set_defaults(func=cmd_forget)
     sp_ = sub.add_parser(
         "sync-private",
         help="private sync of local fix memory between your own machines: opt-in per machine, encrypted, never the public commons",
