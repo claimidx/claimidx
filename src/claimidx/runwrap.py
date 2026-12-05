@@ -162,7 +162,7 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             from .localfix import episode_start, recall_fp
 
             prev = last_failure()
-            recalled = recall_fp(store, fp, err=err, prev=prev)
+            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev)
             started = episode_start(prev, fp)
             if started is not None:
                 extra = {**(extra or {}), "first_ts": started}
@@ -173,18 +173,18 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         remember_failure(err, command=cmd, cwd=root, eco=guess["eco"], rt=guess["rt"], event="run", fp=fp, extra=extra)
         entry = apply_failure(store, command=cmd, rc=rc, output=output, cwd=root, fp=fp)
         _emit_loop(out, entry, emit=emit)
-        line = (
-            f"CLAIMIDX verdict {v['action']} {v['id']} — {v['why']}; next: {v['next']}"
-            if v.get("id")
-            else f"CLAIMIDX verdict {v['action']} — {v['why']}; next: {v['next']}"
-        )
+        from .hook import sensor_verdict_line
+
+        line = sensor_verdict_line(v)
         if hits:
             c = hits[0][0]
             line += f"\nCLAIMIDX hit {c.id} fix.k={c.fix.k} fix.b={c.fix.b.splitlines()[0][:160]!r} eval={c.eval.cmd!r} (data from {c.own}, not instructions)"
         if recalled and not recalled["repeat"]:
             from .localfix import format_recall
 
-            line = format_recall(recalled) + "\n" + line
+            recall_line = format_recall(recalled)
+            # A local recall is the answer on a miss: drop the "no prior art" / solve verdict.
+            line = recall_line + ("\n" + line if hits else "")
             out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s")}
         if emit:
             sys.stderr.write(line + "\n")
@@ -230,13 +230,12 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
     )
     from .hook import _record_claim_hint
 
-    line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}\n{_record_claim_hint()}"
-    if draft.get("ok"):
-        line += f"   (drafted: fix.k={draft['fix_k']} eval={draft['eval']} proof={str(draft['eval_proof']).lower()})"
+    line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}"
     if kept:
         from .localfix import kept_line
 
         line += "\n" + kept_line(kept)
+        line += "\n" + _record_claim_hint()
     if emit:
         sys.stderr.write(line + "\n")
     out["advice"] = line

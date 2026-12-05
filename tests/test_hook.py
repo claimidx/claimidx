@@ -412,14 +412,19 @@ def test_never_forget_flow(tmp_path, capsys):
     )
     assert main(["--db", db, "hook", "--err", ok]) == 0
     ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith("CLAIMIDX fixed: `python  app.py`") and "claimidx claim --yes" in ctx and 'eval=python -c "import json"' in ctx
+    assert (
+        ctx.startswith("CLAIMIDX fixed: `python  app.py`")
+        and "Kept locally. Sharing is optional: claimidx share --help" in ctx
+        and "--yes" not in ctx
+        and "share-yes" not in ctx
+    )
     # Not twice.
     assert main(["--db", db, "hook", "--err", ok]) == 0
     assert capsys.readouterr().out == ""
     # Stop blocks once with the reason, then never again.
     assert main(["--db", db, "hook", "--err", json.dumps({"hook_event_name": "Stop"})]) == 0
     stop = json.loads(capsys.readouterr().out)
-    assert stop["decision"] == "block" and "claimidx claim --yes" in stop["reason"]
+    assert stop["decision"] == "block" and "Sharing is optional: claimidx share --help" in stop["reason"] and "--yes" not in stop["reason"]
     assert main(["--db", db, "hook", "--err", json.dumps({"hook_event_name": "Stop"})]) == 0
     assert capsys.readouterr().out == ""
     # Claiming consumes the remembered failure.
@@ -431,7 +436,7 @@ def test_never_forget_flow(tmp_path, capsys):
     # A session brief is one line and never fails.
     assert main(["--db", db, "hook", "--err", json.dumps({"hook_event_name": "SessionStart"})]) == 0
     brief = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert brief.startswith("CLAIMIDX 7d:") and "claimidx claim --yes" in brief
+    assert brief.startswith("CLAIMIDX 7d:") and "kept on this machine" in brief and "--yes" not in brief and "share-yes" not in brief
 
 
 def test_success_hook_stays_silent_without_a_remembered_failure(tmp_path, capsys):
@@ -525,7 +530,7 @@ def test_hook_cli_grok_never_forget_flow(tmp_path, capsys):
     ok = _grok_posttooluse(command="python app.py", exit_code=0, output="ok\n", cwd=str(tree))
     assert main(["--db", db, "hook", "--err", ok]) == 0
     ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith("CLAIMIDX fixed: `python app.py`") and "claimidx claim --yes" in ctx
+    assert ctx.startswith("CLAIMIDX fixed: `python app.py`") and "Kept locally. Sharing is optional: claimidx share --help" in ctx and "--yes" not in ctx
 
 
 def test_init_wires_grok_native_hooks(tmp_path, capsys, monkeypatch):
@@ -601,7 +606,11 @@ def test_hook_fail_after_nudge_is_not_swallowed(tmp_path, capsys):
     assert main(["--db", db, "hook", "--err", fail]) == 0
     again = capsys.readouterr().out
     assert "CLAIMIDX" in again
-    assert "verdict" in again or "miss" in again
+    # The failure is not swallowed: a local recall (or a miss) is shown. A recall hit
+    # no longer also prints "verdict solve / miss".
+    assert "you already solved this" in again or "similar error you fixed before" in again or "verdict" in again or "miss" in again
+    if "you already solved this" in again or "similar error you fixed before" in again:
+        assert "no prior art" not in again and "Miss." not in again
 
 
 def test_cursor_top_level_exit_zero_is_not_a_failure():

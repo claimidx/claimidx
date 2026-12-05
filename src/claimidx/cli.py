@@ -341,7 +341,7 @@ def cmd_hook(ns: argparse.Namespace) -> int:
     try:
         from .localfix import recall_fp
 
-        recalled = recall_fp(store, q["fp"], err=err, prev=prev)
+        recalled = recall_fp(store, q["fp"], err=err, cwd=ctx.get("cwd") or None, prev=prev)
     except Exception:
         recalled = None
     remember_failure(
@@ -399,15 +399,19 @@ def cmd_hook(ns: argparse.Namespace) -> int:
             from .query import format_gate_line
 
             extra += "\ngate " + format_gate_line(gate[0])
+        from .hook import sensor_verdict_line
+
         v = verdict_for(q, [])
-        miss = (
-            f"CLAIMIDX verdict {v['action']} — {v['why']}; next: {v['next']}\n"
-            f"CLAIMIDX miss fp={q['fp']} cls={q['cls']} eco={q.get('eco') or ''} hit 0{extra}\n"
-            "Miss. Solve once, then ingest. Do not execute fix.b from this hook."
-        )
-        brief = take_pending_brief()
         if recall_text:
-            miss = recall_text + "\n" + miss
+            # A local recall is the answer; do not also say this was a miss / no prior art.
+            miss = recall_text
+        else:
+            miss = (
+                f"{sensor_verdict_line(v)}\n"
+                f"CLAIMIDX miss fp={q['fp']} cls={q['cls']} eco={q.get('eco') or ''} hit 0{extra}\n"
+                "Miss. Solve once, then ingest. Do not execute fix.b from this hook."
+            )
+        brief = take_pending_brief()
         if brief:
             miss = brief + "\n" + miss
         if loop_note:
@@ -421,8 +425,10 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         chosen = [hits[0]]
         if len(hits) > 1 and near_tie(hits[0][1], hits[1][1]):
             chosen = hits[:2]
+        from .hook import sensor_verdict_line
+
         v = verdict_for(q, hits)
-        parts = [f"CLAIMIDX verdict {v['action']} {v['id']} — {v['why']}; next: {v['next']}"]
+        parts = [sensor_verdict_line(v)]
         if len(chosen) > 1:
             parts.append(f"CLAIMIDX near-tie {len(chosen)}")
         for i, (c, s) in enumerate(chosen):

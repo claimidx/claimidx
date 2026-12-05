@@ -231,7 +231,7 @@ def test_gemini_after_agent_does_not_block(tmp_path, capsys):
     body = json.loads(out)
     assert body.get("decision") != "block"
     ctx = (body.get("hookSpecificOutput") or {}).get("additionalContext") or ""
-    assert "claimidx claim --yes" in ctx
+    assert "Sharing is optional: claimidx share --help" in ctx and "--yes" not in ctx
 
 
 def test_gemini_llmcontent_list_and_type_field_ask(tmp_path, capsys):
@@ -405,7 +405,7 @@ def test_subagent_stop_does_not_block(tmp_path, capsys):
     body = json.loads(capsys.readouterr().out)
     assert body.get("decision") != "block"
     ctx = (body.get("hookSpecificOutput") or {}).get("additionalContext") or ""
-    assert "claimidx claim --yes" in ctx
+    assert "Sharing is optional: claimidx share --help" in ctx and "--yes" not in ctx
 
 
 def test_cursor_hooks_restore_missing_post_tool_use_failure(tmp_path):

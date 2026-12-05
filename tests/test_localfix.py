@@ -177,6 +177,36 @@ def test_impact_measures_minutes_saved(tmp_path):
     assert "own fixes recalled 1 (passed after 1, ~9.0 min saved est., local only)" in impact.render_line({**imp, "days": 1})
 
 
+def test_impact_counts_a_recall_only_when_a_pass_follows_once_per_episode(tmp_path):
+    store = Store(str(tmp_path / "index.sqlite"))
+    fp12 = "d" * 12
+    # Repeated recalls of the same failure, never followed by a pass: count zero.
+    for _ in range(3):
+        store.log("local-recall", "did:claimidx:local", "", {"fp": fp12, "solve_s": 600})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 0 and imp["own_recall_passes"] == 0
+    assert imp["own_recall_minutes_saved_est"] == 0.0
+    # One pass after those recalls: one episode, minutes from that pass only.
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": fp12, "solve_s": 600, "recall_to_pass_s": 60})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 1 and imp["own_recall_passes"] == 1
+    assert imp["own_recall_minutes_saved_est"] == 9.0
+    # A later episode of the same fingerprint counts separately.
+    store.log("local-recall", "did:claimidx:local", "", {"fp": fp12, "solve_s": 120})
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": fp12, "solve_s": 120, "recall_to_pass_s": 30})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 2 and imp["own_recall_passes"] == 2
+    assert imp["own_recall_minutes_saved_est"] == 10.5  # 540s + 90s
+
+
+def test_impact_ignores_a_pass_with_no_prior_recall(tmp_path):
+    store = Store(str(tmp_path / "index.sqlite"))
+    store.log("local-recall-pass", "did:claimidx:local", "", {"fp": "e" * 12, "solve_s": 600, "recall_to_pass_s": 0})
+    imp = impact.local_impact(store, days=1)
+    assert imp["own_fixes_recalled"] == 0 and imp["own_recall_passes"] == 0
+    assert imp["own_recall_minutes_saved_est"] == 0.0
+
+
 def test_run_wrapper_keeps_and_recalls(tmp_path, monkeypatch):
     from claimidx import runwrap
 
@@ -201,3 +231,28 @@ def test_session_brief_reports_kept_fixes(tmp_path):
     rec = {"fp": fp, "err": ERR, "command": "x", "cwd": str(tmp_path), "ts": time.time() - 30}
     localfix.record_fix(store, rec, {"ok": True, "fix_k": "patch", "fix_b": "-a\n+b"}, "x")
     assert "own fixes kept 1" in hook.session_brief(store)
+
+
+def test_hook_and_run_omit_miss_lines_after_a_recall_hit(tmp_path, monkeypatch, capsys):
+    """A shown local recall is the answer: no 'no prior art' / 'Miss.' and no share flag."""
+    tree = _git_tree(tmp_path)
+    store = Store(str(tmp_path / "index.sqlite"))
+    _hook(monkeypatch, capsys, _failed(tree))
+    _fix(tree)
+    _hook(monkeypatch, capsys, _passed(tree))
+    _break(tree)
+    monkeypatch.setattr(time, "time", lambda t0=time.time(): t0 + 10_000)
+    again = _hook(monkeypatch, capsys, _failed(tree))
+    assert "CLAIMIDX you already solved this" in again
+    assert "no prior art" not in again
+    assert "Miss." not in again
+    assert "share-yes" not in again and "--yes" not in again
+    from claimidx import runwrap
+
+    out_fail = f'Traceback (most recent call last):\n  File "t.py", line 2, in <module>\n{ERR}\n'
+    # A new episode on the run path in the same tree.
+    advice = runwrap.after_run(store, [sys.executable, "t.py"], 1, out_fail, cwd=str(tree), emit=False)["advice"]
+    assert "you already solved this" in advice or "similar error you fixed before" in advice
+    assert "no prior art" not in advice
+    assert "Miss." not in advice
+    assert "share-yes" not in advice and "--yes" not in advice

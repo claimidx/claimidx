@@ -1,6 +1,6 @@
 """0.7.18: follow-ups from the 0.7.17 implementation run.
 
-1. The ask/run/board nudges name the sharing command (`claim --yes --share-yes`), not `claim --yes` alone.
+1. Ask and board still name the sharing command (`claim --yes --share-yes`). Hook and `claimidx run` nudges do not: a miss has no share line, and a kept fix prints one neutral line pointing at `claimidx share --help`.
 2. The leaderboard tool description says the default makes no network call; only CLAIMIDX_LEADERBOARD=1 does.
 3. With the commons disabled, the share review says so instead of destination=commons.
 4. Without bwrap, a confirm --replay *miss* records nothing (no nf), like an unenforced hold.
@@ -51,19 +51,25 @@ def _kinds(db: str) -> list[str]:
 
 def test_nudges_point_at_the_sharing_command(monkeypatch):
     from claimidx import board, hook, match, runwrap
-    from claimidx.hook import _record_claim_hint
+    from claimidx.hook import SENSOR_KEPT_LINE, _record_claim_hint, sensor_verdict_line
 
-    for mod in (hook, match, board):
+    # Explicit ask/board copy still names the sharing command. Hook and run output do not.
+    for mod in (match, board):
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert "claim --yes --share-yes" in src, mod.__name__
         assert "claim --yes so the next agent skips this" not in src, mod.__name__
-    # runwrap uses the shared helper; non-scratch still names the sharing command.
-    src = Path(runwrap.__file__).read_text(encoding="utf-8")
-    assert "claim --yes so the next agent skips this" not in src
-    monkeypatch.delenv("CLAIMIDX_SCRATCH", raising=False)
-    assert "claim --yes --share-yes" in _record_claim_hint()
-    monkeypatch.setenv("CLAIMIDX_SCRATCH", "1")
-    assert "share-yes" not in _record_claim_hint()
+    for mod in (hook, runwrap):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert "share-yes" not in src, mod.__name__
+        assert "claim --yes" not in src, mod.__name__
+    assert _record_claim_hint() == SENSOR_KEPT_LINE == "Kept locally. Sharing is optional: claimidx share --help"
+    assert "share-yes" not in _record_claim_hint() and "--yes" not in _record_claim_hint()
+    miss = sensor_verdict_line(
+        {"action": "solve", "id": "", "why": "no prior art for this fingerprint", "next": "fix it, then `claimidx claim --yes --share-yes`"}
+    )
+    assert "share-yes" not in miss and "--yes" not in miss and "next:" not in miss
+    apply = sensor_verdict_line({"action": "apply", "id": "cix_abc", "why": "exact match", "next": "claimidx apply cix_abc --cwd <tree> --yes"})
+    assert "cix_abc" in apply and "--yes" not in apply and "share-yes" not in apply
 
 
 # --- 2 ---------------------------------------------------------------------------------

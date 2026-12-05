@@ -944,7 +944,7 @@ TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string", "description": "Directory the command ran in. Optional; scopes the fingerprint to that project."},
             },
         },
-        "outputSchema": _out(ok=_B, hit=_B, fp=_S, match=_NS, fix=_NO, text=_S, reason=_S),
+        "outputSchema": _out(ok=_B, hit=_B, fp=_S, match=_NS, strength=_NS, fix=_NO, text=_S, reason=_S),
         "annotations": _ann(read_only=True, idempotent=True),
     },
     {

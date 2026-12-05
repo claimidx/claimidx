@@ -624,20 +624,45 @@ def success_nudge(raw: str, store) -> str | None:
         line += "\n" + kept_line(kept)
     if closed_loop and close_line_visible(closed_loop):
         line = format_close_line(closed_loop) + "\n" + line
-    if draft.get("ok"):
-        line += f"\n{_record_claim_hint()}   (drafted: fix.k={draft['fix_k']} eval={draft['eval']} proof={str(draft['eval_proof']).lower()})"
-    else:
-        line += "\n" + _record_claim_hint(with_fix=True)
+    if kept:
+        line += "\n" + _record_claim_hint()
     return line
 
 
-def _record_claim_hint(*, with_fix: bool = False) -> str:
-    from .home import SCRATCH_NO_SHARE, scratch_mode
+# Printed after a fix is kept on the hook or `claimidx run` path. No share flag and no yes-flag.
+SENSOR_KEPT_LINE = "Kept locally. Sharing is optional: claimidx share --help"
 
-    fix = " --fix '<what you changed>'" if with_fix else ""
-    if scratch_mode():
-        return f"Record it: claimidx claim --yes{fix} ({SCRATCH_NO_SHARE})"
-    return f"Record it: claimidx claim --yes --share-yes{fix} shares it so the next agent skips this (claim --yes alone stays local)"
+
+def _record_claim_hint(*, with_fix: bool = False) -> str:
+    return SENSOR_KEPT_LINE
+
+
+def sensor_next(verdict: dict) -> str:
+    """The 'next' clause for hook and `claimidx run` output: never a share flag or a yes-flag."""
+    action = str(verdict.get("action") or "")
+    ident = str(verdict.get("id") or "").strip()
+    if action in {"apply", "review"} and ident:
+        return f"claimidx apply {ident} --cwd <tree>"
+    if action == "hint" and ident:
+        return f"claimidx explain {ident}"
+    fp = str(verdict.get("fp") or "").strip()
+    if action in {"avoid", "skip"}:
+        return f"claimidx alternatives {fp or ident}".rstrip()
+    return ""  # miss: no share/claim line
+
+
+def sensor_verdict_line(verdict: dict) -> str:
+    """One CLAIMIDX verdict line for hook and run. A miss has no 'next' (and no share line)."""
+    action = str(verdict.get("action") or "solve")
+    ident = str(verdict.get("id") or "").strip()
+    why = str(verdict.get("why") or "")
+    line = f"CLAIMIDX verdict {action}" + (f" {ident}" if ident else "")
+    if why:
+        line += f" — {why}"
+    nxt = sensor_next(verdict)
+    if nxt:
+        line += f"; next: {nxt}"
+    return line
 
 
 def unshared_claims(store, limit: int = 500) -> list[str]:
@@ -720,7 +745,7 @@ def session_brief(store) -> str:
             first = first[:-1] + f", own fixes kept {imp['own_fixes_kept']}."
     except Exception:
         first = "CLAIMIDX is installed."
-    line = first + " Failed commands are looked up automatically; after you fix one, run `claimidx claim --yes`."
+    line = first + " Failed commands are looked up automatically; a fix you make is kept on this machine."
     backlog = share_backlog(store)
     return line + (" " + backlog[0].upper() + backlog[1:] if backlog else "")
 
@@ -776,10 +801,7 @@ def stop_reminder(store, *, event: str = "Stop", block: bool | None = None) -> d
         fp=str(rec.get("fp") or ""),
         extra={"nudged": True, "stop_nudged": True},
     )
-    reason = (
-        f"You fixed `{rec.get('command') or 'a failing command'}` ({rec['err'][:100]}) but did not record it. "
-        "Run `claimidx claim --yes` (or `claimidx claim` to review the draft), then stop."
-    )
+    reason = f"You fixed `{rec.get('command') or 'a failing command'}` ({rec['err'][:100]}). It is kept locally. Sharing is optional: claimidx share --help"
     if not block:
         return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "CLAIMIDX " + reason}}
     return {
@@ -815,7 +837,7 @@ def claude_settings_path() -> Path:
 
 # The four moments an agent forgets ClaimIDX, and the one command that covers them all:
 #   PostToolUseFailure  a command failed          -> ask, remember the failure
-#   PostToolUse         the same command passed   -> "you fixed it: claimidx claim --yes"
+#   PostToolUse         the same command passed   -> kept locally; sharing is optional
 #   SessionStart        a new session             -> one-line brief (impact, what to do)
 #   Stop                the turn is ending        -> once: a fixed-but-unclaimed failure
 CLAUDE_EVENTS: tuple[tuple[str, str | None], ...] = (

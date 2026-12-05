@@ -37,8 +37,8 @@ Signatures (stable; both return plain JSON-safe dicts and never raise on bad inp
 ```python
 localfix.recall(error_text: str | None = None, *, command: str = "", output: str = "",
                 cwd: str | None = None, store=None) -> dict
-# {"ok", "hit", "fp", "match", "fix", "text", "reason"}
-# reason: "hit" | "no-match" | "disabled" | "no-error"; match: "fingerprint" | "error" | None
+# {"ok", "hit", "fp", "match", "strength", "fix", "text", "reason"}
+# reason: "hit" | "no-match" | "disabled" | "no-error"; match: "fingerprint" | "error" | None; strength: "exact" | "weak" | None
 
 localfix.capture(error_text: str | None = None, *, command: str = "", output: str = "",
                  fix: str = "", fix_kind: str = "", check: str = "",
@@ -47,7 +47,7 @@ localfix.capture(error_text: str | None = None, *, command: str = "", output: st
 # reason: "kept" | "reused" | "withheld" | "disabled" | "no-error" | "no-fix"
 ```
 
-Pass the same `cwd` to both calls: it scopes the fingerprint to the project. If the directory differs, recall still matches the same error text and reports `match: "error"`.
+Pass the same `cwd` to both calls: it scopes the fingerprint to the project. A fingerprint match works from any directory on this machine. If the fingerprint misses but the error text is the same, recall still hits **in the same repo** (the same git root, or the same directory when there is no repo) and reports `match: "error"` with `strength: "weak"`. The text it prints labels that as a weaker match. A same-error hit in a different repo is not returned.
 
 ## 2. MCP over stdio
 
