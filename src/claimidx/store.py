@@ -1624,6 +1624,29 @@ class Store:
                 out.append(data)
         return out
 
+    def delete_events_by_fp(self, kinds: tuple[str, ...], fps: set[str] | None) -> int:
+        """Delete local events of `kinds` whose detail ``fp`` is in `fps` (all of them when `fps` is None)."""
+        if not kinds:
+            return 0
+        marks = ",".join("?" for _ in kinds)
+        with self._conn() as con:
+            rows = con.execute(f"SELECT id, detail FROM events WHERE kind IN ({marks})", kinds).fetchall()
+            ids: list[int] = []
+            for r in rows:
+                if fps is None:
+                    ids.append(int(r["id"]))
+                    continue
+                try:
+                    d = json.loads(r["detail"] or "{}")
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(d, dict) and str(d.get("fp") or "") in fps:
+                    ids.append(int(r["id"]))
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                con.execute(f"DELETE FROM events WHERE id IN ({','.join('?' for _ in chunk)})", chunk)
+        return len(ids)
+
     def delete_draft(self, draft_id: str) -> bool:
         with self._conn() as con:
             cur = con.execute("DELETE FROM drafts WHERE id=?", (draft_id,))
