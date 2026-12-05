@@ -78,7 +78,21 @@ def local_impact(store: Store, *, days: int = 7, own: str = "") -> dict[str, Any
     solved = miss_fps & published_fps
     held = [r for r in rows if r["kind"] == "confirm-replay"]
     ms = sum(int(r["detail"].get("ms") or 0) for r in asks if isinstance(r["detail"].get("ms"), int))
+    kept = [r for r in rows if r["kind"] == "local-fix"]
+    recalls = [r for r in rows if r["kind"] == "local-recall"]
+    recall_passes = [r for r in rows if r["kind"] == "local-recall-pass"]
+    saved_s = 0
+    for r in recall_passes:
+        d = r["detail"]
+        try:
+            saved_s += max(0, int(d.get("solve_s") or 0) - int(d.get("recall_to_pass_s") or 0))
+        except (TypeError, ValueError):
+            continue
     return {
+        "own_fixes_kept": len(kept),
+        "own_fixes_recalled": len(recalls),
+        "own_recall_passes": len(recall_passes),
+        "own_recall_minutes_saved_est": round(saved_s / 60, 1),
         "days": days,
         "asks": len(asks),
         "hits": len(hits),
@@ -710,6 +724,13 @@ def render_line(out: dict[str, Any]) -> str:
     ]
     if out.get("hits_that_failed"):
         bits.append(f"hits that failed {out['hits_that_failed']}")
+    if out.get("own_fixes_recalled"):
+        bits.append(
+            f"own fixes recalled {out['own_fixes_recalled']} (passed after {out.get('own_recall_passes', 0)}, "
+            f"~{out.get('own_recall_minutes_saved_est', 0)} min saved est., local only)"
+        )
+    elif out.get("own_fixes_kept"):
+        bits.append(f"own fixes kept {out['own_fixes_kept']} (local only)")
     pub = out.get("public") or {}
     if pub and not pub.get("error"):
         bits.append(

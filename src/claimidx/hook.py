@@ -599,6 +599,13 @@ def success_nudge(raw: str, store) -> str | None:
         draft = draft_claim(cwd=str(rec.get("cwd") or ctx.get("cwd") or ""))
     except Exception:
         draft = {"ok": False}
+    kept = None
+    try:
+        from .localfix import record_fix
+
+        kept = record_fix(store, rec, draft, cmd)
+    except Exception:
+        kept = None
     rec["nudged"] = True
     remember_failure(
         str(rec["err"]),
@@ -611,6 +618,10 @@ def success_nudge(raw: str, store) -> str | None:
         extra={"nudged": True},
     )
     line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}"
+    if kept:
+        from .localfix import kept_line
+
+        line += "\n" + kept_line(kept)
     if closed_loop and close_line_visible(closed_loop):
         line = format_close_line(closed_loop) + "\n" + line
     if draft.get("ok"):
@@ -703,6 +714,10 @@ def session_brief(store) -> str:
     try:
         imp = local_impact(store, days=7)
         first = f"CLAIMIDX 7d: asks {imp['asks']}, hits {imp['hits']}, retries skipped {imp['retries_skipped']}, claims published {imp['claims_published']}."
+        if imp.get("own_fixes_recalled"):
+            first = first[:-1] + f", own fixes recalled {imp['own_fixes_recalled']} (~{imp['own_recall_minutes_saved_est']} min saved est.)."
+        elif imp.get("own_fixes_kept"):
+            first = first[:-1] + f", own fixes kept {imp['own_fixes_kept']}."
     except Exception:
         first = "CLAIMIDX is installed."
     line = first + " Failed commands are looked up automatically; after you fix one, run `claimidx claim --yes`."

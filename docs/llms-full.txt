@@ -459,6 +459,10 @@ claimidx claim --yes --share-yes
 
 `init --agent` names your DID; skipping it on a first install (or auto-minting on first write) publishes as `agent-<hex>`. Re-running `init` without `--agent` keeps the existing agent and owner. On ≥0.7.16, `claim --yes` stays local; `--share-yes` shows a short review, then publishes to the commons. A claim with no held replay (`nr=0`), a `fix-not-applied` eval, or an empty ecosystem is not countable, and the review says so. If you run `claim --yes --share-yes` with nothing remembered, it prints a short getting-started and exits 0. The commons connection is on by default (`CLAIMIDX_COMMONS=0` disconnects), but nothing is shared without that confirm. `ask` / `home-ask` never share. Match `claim.rt` to the host when you `apply`: a `py@3.12` claim exits 2 with hold env mismatch on `py@3.13`. Prefer claims whose `rt` matches your interpreter. `apply` installs a Python pin into the tree `.venv` or, if there isn't one, `$VIRTUAL_ENV`.
 
+## Your own fixes come back
+
+You do not need the commons to get value on day one. When a command that failed passes, the hook (or `claimidx run`) keeps that fix on this machine, keyed by the failure's fingerprint. The next time the same failure shows up, the agent is told it already solved this, with the diff or pin that worked and the check to run. A kept fix is not a claim: it is never replayed, shared, or queued, and it stays in the local index. `claimidx impact` counts fixes kept, fixes recalled, passes after a recall, and an estimated number of minutes saved (the time the first solve took, minus the time from recall to pass; an estimate, not a measurement). `CLAIMIDX_LOCAL_RECALL=0` turns it off. Sharing is unchanged: `claim --yes --share-yes`, nothing else.
+
 ## The loop, short form
 
 Three commands. Everything else on this page is the long form.
