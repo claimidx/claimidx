@@ -186,6 +186,12 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             # A local recall is the answer on a miss: drop the "no prior art" / solve verdict.
             line = recall_line + ("\n" + line if hits else "")
             out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s")}
+        elif recalled:
+            from .localfix import REPEAT_NOTE
+
+            # Already recalled in this episode: stay quiet about the fix, but never claim there is no prior art.
+            line = REPEAT_NOTE + ("\n" + line if hits else "")
+            out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s"), "repeat": True}
         if emit:
             sys.stderr.write(line + "\n")
         out["advice"] = line
