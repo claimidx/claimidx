@@ -61,10 +61,13 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
     fix_k = str(draft.get("fix_k") or "")
     inferred = str((draft.get("inferred") or {}).get("fix_b") or "") if isinstance(draft.get("inferred"), dict) else ""
     guessed_pin = inferred.startswith("pin for claimed target") and "installed" not in inferred
-    if not fix_b.strip() or guessed_pin:
+    rec_cwd = str(rec.get("cwd") or "")
+    moved = base_state(rec_cwd, rec.get("base")) == "moved"
+    if moved or not fix_b.strip() or guessed_pin:
         # The claim draft only sees unstaged edits to tracked files. Locally, a fix may be a new file,
-        # a staged change or a rename; keep that instead of nothing or an uninstalled-pin guess.
-        local = local_tree_diff(str(rec.get("cwd") or ""))
+        # a staged change, a rename, or already committed since the failure (`base` is HEAD at failure
+        # time); keep that instead of nothing or an uninstalled-pin guess.
+        local = local_tree_diff(rec_cwd, rec.get("base"))
         if local:
             fix_b, fix_k = local, "patch"
     withheld = False
@@ -107,33 +110,73 @@ _UNTRACKED_MAX_FILES = 5
 _UNTRACKED_MAX_BYTES = 4000
 
 
-def local_tree_diff(cwd: str) -> str:
-    """Staged + unstaged changes against HEAD (renames found), plus new untracked, non-ignored text files.
+def _git_out(cwd: str, *args: str) -> tuple[int, str]:
+    import subprocess
 
-    Local fix memory only (never a claim). Bounded; empty when not a git tree or nothing changed.
-    Secret-shaped paths are excluded the same way the claim draft excludes them.
+    try:
+        out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    return out.returncode, out.stdout.decode("utf-8", "replace")
+
+
+def base_head(cwd: str | None) -> str:
+    """The commit the tree is on now (full sha), or "none" outside git or on an unborn branch."""
+    if not cwd or not os.path.isdir(cwd):
+        return "none"
+    rc, out = _git_out(cwd, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    sha = out.strip()
+    return sha if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else "none"
+
+
+def base_state(cwd: str | None, base: str | None) -> str:
+    """How a failure-time base relates to the tree now.
+
+    ``same`` (HEAD has not moved), ``moved`` (the base is an ancestor of HEAD: commits since are part of the
+    fix), ``gone`` (rebased or amended away, or no longer in the repository: do not diff against it), or
+    ``none`` (no base was recorded, or there was none: outside git or an unborn branch).
+    """
+    if not cwd or not os.path.isdir(cwd) or not base or base == "none" or not re.fullmatch(r"[0-9a-f]{40,64}", str(base)):
+        return "none"
+    head = base_head(cwd)
+    if head == "none":
+        return "gone"
+    if head == base:
+        return "same"
+    if _git_out(cwd, "cat-file", "-e", f"{base}^{{commit}}")[0] != 0:
+        return "gone"
+    return "moved" if _git_out(cwd, "merge-base", "--is-ancestor", base, "HEAD")[0] == 0 else "gone"
+
+
+_TREE_DIFF_CAP = 40000
+
+
+def local_tree_diff(cwd: str, base: str | None = None) -> str:
+    """Changes since `base` (default HEAD), renames found, plus new untracked, non-ignored text files.
+
+    With a usable failure-time `base` that HEAD has moved past, this covers committed changes as well as
+    staged, unstaged and untracked ones. A base that was rebased or amended away, or is no longer in the
+    repository, falls back to the working tree against HEAD: never a diff against a commit that is not an
+    ancestor. Local fix memory only (never a claim). Bounded; empty when not a git tree or nothing
+    changed. Secret-shaped paths are excluded the same way the claim draft excludes them.
     """
     if not cwd or not os.path.isdir(cwd):
         return ""
-    import subprocess
-
     from .claim import _DIFF_EXCLUDE
     from .loopkey import _noise
     from .security import strip_control
 
     def git(*args: str) -> str:
-        try:
-            out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=5, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
-        return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else ""
+        rc, out = _git_out(cwd, *args)
+        return out if rc == 0 else ""
 
-    if not git("rev-parse", "HEAD").strip():
+    if base_head(cwd) == "none":
         return ""
+    ref = base if base and base_state(cwd, base) in ("moved", "same") else "HEAD"
     parts: list[str] = []
-    tracked = git("diff", "HEAD", "--no-color", "--find-renames", "--", ".", *_DIFF_EXCLUDE)
+    tracked = git("diff", ref, "--no-color", "--find-renames", "--", ".", *_DIFF_EXCLUDE)
     if tracked.strip():
-        parts.append(tracked.strip())
+        parts.append(tracked.strip()[:_TREE_DIFF_CAP])
     names = [n for n in git("ls-files", "--others", "--exclude-standard", "-z", "--", ".", *_DIFF_EXCLUDE).split("\0") if n and not _noise(n)]
     for rel in sorted(names)[:_UNTRACKED_MAX_FILES]:
         path = os.path.join(cwd, rel)
