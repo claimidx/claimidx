@@ -462,6 +462,22 @@ def interpreter_from_error(err: str) -> str:
     return _real_exe(m.group(1).strip().strip("'\""))
 
 
+def _episode_base(cwd: str, fp: str) -> str:
+    """HEAD at the first failure of this episode (carried across retries of the same fingerprint), or "none"."""
+    try:
+        prev = json.loads(last_failure_path().read_text(encoding="utf-8"))
+        if isinstance(prev, dict) and fp and prev.get("fp") == fp and not prev.get("nudged") and prev.get("base"):
+            return str(prev["base"])
+    except (OSError, ValueError):
+        pass
+    try:
+        from .localfix import base_head
+
+        return base_head(cwd)
+    except Exception:
+        return "none"
+
+
 def remember_failure(
     err: str, *, command: str = "", cwd: str = "", eco: str = "", rt: str = "", event: str = "", fp: str = "", extra: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -483,6 +499,8 @@ def remember_failure(
         "ts": int(time.time()),
         **(extra or {}),
     }
+    if "base" not in rec and event != "fixed":
+        rec["base"] = _episode_base(rec["cwd"], fp)
     interp = str(rec.get("interpreter") or "")
     if not is_lang_interpreter(interp):
         rec["interpreter"] = interpreter_from_command(command, cwd=rec["cwd"], executed=interp) or interpreter_from_error(rec["err"])
