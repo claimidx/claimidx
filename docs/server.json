@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.claimidx/claimidx",
-  "description": "Prior art for AI agents. claim --yes --share-yes shares to the commons; claim --yes stays local.",
+  "description": "Prior art for AI agents. Fixes stay local; sharing to the commons is optional, never automatic.",
   "title": "ClaimIDX",
   "websiteUrl": "https://claimidx.com",
   "repository": {
