@@ -236,6 +236,10 @@ def work_root(cwd: str | None) -> str:
     from .loopkey import _norm_task_root
 
     start = _norm_task_root(cwd)
+    from .loopkey import _is_win_path
+
+    if _is_win_path(start) and os.name != "nt":
+        return start  # a Windows path seen from another OS: there is no tree here to probe
     try:
         probe = Path(start)
         if probe.is_file():
@@ -267,7 +271,9 @@ def same_repo(cwd_a: str | None, cwd_b: str | None) -> bool:
     a, b = work_root(cwd_a), work_root(cwd_b)
     if not a or not b:
         return False
-    return os.path.normcase(os.path.normpath(a)).rstrip("\\/") == os.path.normcase(os.path.normpath(b)).rstrip("\\/")
+    from .loopkey import canon_path
+
+    return canon_path(a) == canon_path(b)
 
 
 def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict[str, Any] | None, str]:
