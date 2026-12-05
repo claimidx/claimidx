@@ -350,13 +350,14 @@ def run_upgrade(
     # POSIX + --yes + not dry-run: spawn pip in a child of this interpreter.
     try:
         if capture:
-            proc = subprocess.run(argv, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-            result["stdout"] = (proc.stdout or "")[-20000:]
-            result["stderr"] = (proc.stderr or "")[-20000:]
+            got = subprocess.run(argv, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            result["stdout"] = (got.stdout or "")[-20000:]
+            result["stderr"] = (got.stderr or "")[-20000:]
+            rc = got.returncode
         else:
-            proc = subprocess.run(argv, check=False)
+            rc = subprocess.run(argv, check=False).returncode
         result["ran_pip"] = True
-        result["rc"] = int(proc.returncode)
+        result["rc"] = int(rc)
     except OSError as e:
         result["ran_pip"] = False
         result["rc"] = 2
