@@ -66,3 +66,26 @@ def test_hook_path_recalls_from_lowercase_and_repeat_is_not_a_miss(tmp_path, mon
     again = _hook(db, MIXED, False, monkeypatch, capsys)
     assert "same failure again; your kept fix was shown above" in again
     assert "Miss." not in again and "no prior art" not in again
+
+
+def test_first_recall_still_shows_the_diff_and_the_repeat_does_not(tmp_path):
+    import subprocess
+
+    r = tmp_path / "r"
+    r.mkdir()
+    for a in (("init", "-q", "-b", "main"), ("config", "user.email", "a@b"), ("config", "user.name", "a")):
+        subprocess.run(["git", *a], cwd=r, check=True, capture_output=True)
+    (r / "t.py").write_text("import json\nprint(json.rc3casefp)\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=r, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "i"], cwd=r, check=True, capture_output=True)
+    st = Store(tmp_path / "ix.sqlite")
+    cwd = str(r)
+    after_run(st, ["python", "t.py"], 1, OUT, cwd=cwd, emit=False)
+    (r / "t.py").write_text("print(1)\n", encoding="utf-8")
+    assert "kept this fix" in after_run(st, ["python", "t.py"], 0, "1", cwd=cwd, emit=False)["advice"]
+    (r / "t.py").write_text("import json\nprint(json.rc3casefp)\n", encoding="utf-8")
+    first = after_run(st, ["python", "t.py"], 1, OUT, cwd=cwd, emit=False)["advice"]
+    assert "<own-fix" in first and "+print(1)" in first and "no prior art" not in first
+    again = after_run(st, ["python", "t.py"], 1, OUT, cwd=cwd, emit=False)["advice"]
+    assert "same failure again; your kept fix was shown above" in again
+    assert "<own-fix" not in again and "no prior art" not in again
