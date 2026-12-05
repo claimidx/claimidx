@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -1136,6 +1137,26 @@ def cmd_recall(ns: argparse.Namespace) -> int:
     return 2 if not res.get("ok") else 1
 
 
+def _read_join_code(ns: argparse.Namespace) -> str:
+    """The join code from the argument, ``--code-file``, or stdin ('-'), however the shell encoded it."""
+    from . import privsync as ps
+
+    path = getattr(ns, "code_file", None)
+    if path:
+        try:
+            return ps.extract_code(Path(path).read_bytes())
+        except OSError as e:
+            raise ps.SyncError(f"cannot read --code-file: {type(e).__name__}") from e
+    if ns.code == "-":  # off the shell history; read bytes so a BOM or UTF-16 pipe (PowerShell 5) still parses
+        stream = getattr(sys.stdin, "buffer", None)
+        raw = stream.read() if stream is not None else sys.stdin.read()
+        code = ps.extract_code(raw)
+        if not code.strip():
+            raise ps.SyncError("no join code on stdin (pipe it in, or use --code-file FILE)")
+        return code
+    return ps.extract_code(ns.code)
+
+
 def cmd_sync_private(ns: argparse.Namespace) -> int:
     """Private sync of local fix memory between your own machines (opt-in per machine, E2E encrypted).
 
@@ -1155,7 +1176,7 @@ def cmd_sync_private(ns: argparse.Namespace) -> int:
             print("On each of your other machines: claimidx sync-private join <code> --folder <that machine's path to the same folder>")
             return 0
         if action == "join":
-            code = sys.stdin.readline().strip() if ns.code == "-" else ns.code  # "-": read it from stdin, off the shell history
+            code = _read_join_code(ns)
             cfg = ps.join(code, ns.folder, ns.machine)
             print(f"{ps.PREFIX} on for this machine ({cfg['machine']}), folder {cfg['folder']}. Run: claimidx sync-private run")
             return 0
@@ -2595,7 +2616,8 @@ def build_parser() -> argparse.ArgumentParser:
     spi.add_argument("--folder", required=True, help="a folder you already sync between your machines")
     spi.add_argument("--machine", default=None, help="a name for this machine shown on recall (default: random)")
     spj = sp_sub.add_parser("join", help="turn it on for this machine with a join code from your other machine")
-    spj.add_argument("code", help="the join code printed by init or rotate; '-' reads it from stdin")
+    spj.add_argument("code", nargs="?", default="-", help="the join code printed by init or rotate; '-' (the default) reads it from stdin")
+    spj.add_argument("--code-file", default=None, help="read the join code from this file (any text encoding PowerShell writes)")
     spj.add_argument("--folder", required=True, help="this machine's path to the same synced folder")
     spj.add_argument("--machine", default=None, help="a name for this machine shown on recall")
     for name, hlp in (
