@@ -29,6 +29,12 @@ def retrieve(store: Store, q: dict[str, Any], *, k: int = 5, actor: str | None =
             dep=list(q.get("dep") or []),
         )
     )
+    prev_err = str(q.get("err_prev") or "")
+    if prev_err:
+        # 0.7.37 (B): claims published from the line 0.7.36 picked for the same output (lookup only).
+        for fp in fingerprints(err=prev_err, cls=classify(prev_err), eco=str(q.get("eco") or ""), rt=str(q.get("rt") or ""), dep=list(q.get("dep") or [])):
+            if fp not in extra:
+                extra.append(fp)
     candidates = store.candidates(
         fp=str(q.get("fp") or ""),
         err=str(q.get("err") or ""),

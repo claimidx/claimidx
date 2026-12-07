@@ -440,6 +440,37 @@ def fingerprint_q1(*, err: str, cls: str = "", eco: str = "", rt: str = "", dep:
     return _hash_material(_join_material(nerr=nerr, cls=cls, eco=eco, rt=rt, dep=dep, raw=err))
 
 
+# 0.7.37 (B): path-prefix alias (p1). A relative path keeps only its file name (`Game.Client/src/MenuPatch.cs`
+# and `Client/src/MenuPatch.cs` are both `MenuPatch.cs`), and a folder name glued to an absolute path
+# (`Client<PATH>`) is dropped, so the same error in a sibling repo or a renamed project folder meets at lookup.
+# Different file names never meet. Local lookup only: never stored, published or synced.
+_REL_PATH = re.compile(r"(?<![\w<>/\\])(?:[\w.@+~-]+[/\\])+[\w.@+~-]+\.[A-Za-z0-9]{1,8}\b(?:\(\d+(?:,\d+)*\))?")
+_GLUED_PATH = re.compile(r"[\w.@+~-]+<PATH>")
+
+
+def pnormalize_error(raw: str) -> str:
+    """qnormalize_error with relative paths cut to their file name and folder names glued to `<PATH>` dropped."""
+    s = redact_credentials(raw or "").strip()
+    s = _URL.sub("<URL>", s)
+    s = _REL_PATH.sub(lambda m: re.split(r"[/\\]", m.group(0))[-1], s)
+    s = _PATH.sub("<PATH>", s)
+    s = _GLUED_PATH.sub("<PATH>", s)
+    return qnormalize_error(s)
+
+
+def _has_path_prefix(raw: str) -> bool:
+    s = _URL.sub("<URL>", raw or "")
+    return bool(_REL_PATH.search(s) or _GLUED_PATH.search(_PATH.sub("<PATH>", s)))
+
+
+def fingerprint_p1(*, err: str, cls: str = "", eco: str = "", rt: str = "", dep: list[str] | None = None) -> str:
+    """The path-prefix alias hash (local lookup only). A rule/error ID, when present, keys it the same as today."""
+    nerr = _error_material(err, eco=eco)
+    if not nerr.startswith("id="):
+        nerr = "p1:" + pnormalize_error(err)
+    return _hash_material(_join_material(nerr=nerr, cls=cls, eco=eco, rt=rt, dep=dep, raw=err))
+
+
 def same_fingerprint_alias(
     *,
     query_err: str = "",
@@ -453,14 +484,19 @@ def same_fingerprint_alias(
     claim_rt: str = "",
     claim_dep: list[str] | None = None,
 ) -> bool:
-    """True when the two differ only in quoting (same q1). Callers check :func:`same_fingerprint` first."""
+    """True when the two differ only in quoting (q1) or in a path prefix (p1). Callers check :func:`same_fingerprint` first."""
     if not query_err or not claim_err:
         return False
-    if not (_QUOTE_CHARS.search(query_err) or _QUOTE_CHARS.search(claim_err)):
-        return False  # no quote on either side: q1 cannot join anything normalize_error did not
-    a = fingerprint_q1(err=query_err, cls=query_cls, eco=query_eco, rt=query_rt, dep=query_dep)
-    b = fingerprint_q1(err=claim_err, cls=claim_cls, eco=claim_eco, rt=claim_rt, dep=claim_dep)
-    return a == b
+    if _QUOTE_CHARS.search(query_err) or _QUOTE_CHARS.search(claim_err):
+        a = fingerprint_q1(err=query_err, cls=query_cls, eco=query_eco, rt=query_rt, dep=query_dep)
+        b = fingerprint_q1(err=claim_err, cls=claim_cls, eco=claim_eco, rt=claim_rt, dep=claim_dep)
+        if a == b:
+            return True
+    if _has_path_prefix(query_err) or _has_path_prefix(claim_err):
+        a = fingerprint_p1(err=query_err, cls=query_cls, eco=query_eco, rt=query_rt, dep=query_dep)
+        b = fingerprint_p1(err=claim_err, cls=claim_cls, eco=claim_eco, rt=claim_rt, dep=claim_dep)
+        return a == b
+    return False  # neither a quote nor a path prefix: the aliases cannot join anything normalize_error did not
 
 
 _SYMBOL = re.compile(r"\b[A-Za-z_][A-Za-z0-9_.]{2,79}\b")

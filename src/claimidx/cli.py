@@ -365,6 +365,12 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         if inferred_dep:
             ns.dep = inferred_dep
     q = _ask_query(ns, err)
+    if ctx.get("body"):
+        from .hook import legacy_err_line
+
+        prev_err = legacy_err_line(ctx["body"], err)
+        if prev_err:
+            q["err_prev"] = prev_err  # 0.7.37 (B): lookup alias for fixes kept under the 0.7.36 line pick
     prev = last_failure()
     if prev and not prev.get("nudged") and prev.get("fp") == q["fp"] and prev.get("err") == err[:280] and int(time.time()) - int(prev.get("ts") or 0) <= 3:
         return 0  # the same payload from a second hook (plugin and init both installed): no second ask event either
