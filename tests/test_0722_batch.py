@@ -40,6 +40,8 @@ def fake_home(tmp_path: Path, monkeypatch) -> Path:
     for k in ("CLAIMIDX_OWNER", "CLAIMIDX_AGENT", "CLAIMIDX_CONFIG", "CLAIMIDX_DB", "CLAIMIDX_OUTBOX", "CLAIMIDX_SCRATCH_DIR"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("CLAIMIDX_LAST_FAILURE", str(tmp_path / "lf.json"))
+    # 0.7.37 (E): the fresh home's own index, never the operator's real one.
+    monkeypatch.setenv("CLAIMIDX_DB", str(home / ".claimidx" / "index.sqlite"))
     return home
 
 

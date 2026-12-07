@@ -209,7 +209,7 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Ask before retrying",
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
-            "and writes an ask event (auto-mints a local DID when OWNER unset). Returns path_b: ask alone is not a countable "
+            "and writes an ask event (the MCP server never mints a DID; run `claimidx init` once). Returns path_b: ask alone is not a countable "
             "commons DID — when path_b.countable is false, path_b.next never publishes anything: after a local claim it is exactly the bare command `claimidx share --help` and path_b.why carries `Kept locally. Sharing is optional: claimidx share --help` (sharing is optional; claim --yes alone stays local); it is empty under --scratch. "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
@@ -2108,6 +2108,9 @@ def main() -> None:
     from .perms import secure_home
 
     secure_home()  # tighten an older ~/.claimidx (dir 0700, files 0600) before anything is written
+    from .team import set_no_mint
+
+    set_no_mint(True)  # 0.7.37: the MCP server never mints an identity; it re-adopts one or stays read-only anon
     store: Any
     try:
         store = Store(os.environ.get("CLAIMIDX_DB") or None)

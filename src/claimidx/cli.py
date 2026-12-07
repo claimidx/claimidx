@@ -2191,6 +2191,20 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
         not vf["version_mismatch"],
         "ok" if not vf["version_mismatch"] else f"{vf['package_version']} != {vf['server_info_version']}",
     )
+    from .config import config_path
+
+    _cfg_dir = config_path().parent
+    _home_dir = Path.home() / ".claimidx"
+    if _cfg_dir.resolve() != _home_dir.resolve() and not (os.environ.get("CLAIMIDX_DB") or "").strip() and not getattr(ns, "db", None):
+        # 0.7.37 (D): identity and index can split across two homes; say so before an init lands elsewhere.
+        checks.append(
+            {
+                "name": "state-dir",
+                "ok": True,
+                "warn": True,
+                "detail": f"config is in {_cfg_dir} but the index is {_db_path(ns)}; set CLAIMIDX_DB to keep them together",
+            }
+        )
     n_claims = int(store.stats().get("n", 0))
     fresh = n_claims == 0  # nothing ingested yet: not set up is a warning, not a failure
 
@@ -3104,6 +3118,12 @@ def main(argv: list[str] | None = None) -> int:
     raw = _glue_dashed_opt(raw, "--fix-b")
     ns = build_parser().parse_args(raw)
     from .security import redact_credentials
+    from .team import set_init_db, set_no_mint
+
+    # 0.7.37: an auto-minted identity logs its init event to the store this command was pointed at,
+    # and only commands other than the hook sensor may mint (the hook stays read-only anon).
+    set_init_db(None if getattr(ns, "scratch", False) else (getattr(ns, "db", None) or None))
+    set_no_mint(getattr(ns, "cmd", None) == "hook")
 
     for _field in ("err", "note"):
         if isinstance(getattr(ns, _field, None), str):
