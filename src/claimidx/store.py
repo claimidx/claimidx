@@ -81,13 +81,69 @@ class Store:
                 new = canon_path(root) + sep + extra
                 if new == task:
                     continue
-                clash = con.execute("SELECT last_seen, tries FROM loop_entries WHERE key=? AND task=?", (key, new)).fetchone()
-                if clash and (str(clash[0]), int(clash[1])) >= (str(last_seen), int(tries)):
-                    con.execute("DELETE FROM loop_entries WHERE key=? AND task=?", (key, task))
-                    continue
+                clash = con.execute("SELECT * FROM loop_entries WHERE key=? AND task=?", (key, new)).fetchone()
                 if clash:
-                    con.execute("DELETE FROM loop_entries WHERE key=? AND task=?", (key, new))
+                    # Two spellings of one task collapse to one row. The row seen last supplies its fields; the
+                    # count never drops (a later tries=1 must not erase an earlier tries=3), and the earlier
+                    # first_seen and both histories are kept.
+                    mine = con.execute("SELECT * FROM loop_entries WHERE key=? AND task=?", (key, task)).fetchone()
+                    if mine is None:
+                        continue
+                    newer, older = (clash, mine) if (str(clash["last_seen"]), int(clash["tries"])) >= (str(last_seen), int(tries)) else (mine, clash)
+                    merged = Store._merge_loop_history(older["history_json"], newer["history_json"])
+                    con.execute("DELETE FROM loop_entries WHERE key=? AND task IN (?, ?)", (key, task, new))
+                    con.execute(
+                        """INSERT INTO loop_entries(key, task, fp, command, first_seen, last_seen, tries, state, artifact, reset_reason, history_json)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            key,
+                            new,
+                            newer["fp"],
+                            newer["command"],
+                            min(str(older["first_seen"]), str(newer["first_seen"])),
+                            newer["last_seen"],
+                            max(int(older["tries"]), int(newer["tries"])),
+                            newer["state"],
+                            newer["artifact"],
+                            newer["reset_reason"],
+                            merged,
+                        ),
+                    )
+                    continue
                 con.execute("UPDATE loop_entries SET task=? WHERE key=? AND task=?", (new, key, task))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _merge_loop_history(older_json: str | None, newer_json: str | None) -> str:
+        """Both loop histories in time order, bounded like loop_bump keeps them."""
+        merged: list = []
+        for raw in (older_json, newer_json):
+            try:
+                part = json.loads(raw or "[]")
+            except (TypeError, json.JSONDecodeError):
+                part = []
+            if isinstance(part, list):
+                merged.extend(x for x in part if isinstance(x, dict))
+        merged.sort(key=lambda h: str(h.get("ts") or ""))
+        return json.dumps(merged[-40:], ensure_ascii=False)
+
+    @staticmethod
+    def _reset_loop_artifacts(con: sqlite3.Connection) -> None:
+        """Loop rows kept by a release whose tree digest differed carry no artifact, once.
+
+        0.7.34 changed `artifact_digest` (untracked files and contents count). A loop already running when
+        the index is first opened by this release would otherwise compare its old digest with the new one
+        and restart at tries=1 (`artifact-changed`) with no change to the tree. The stored digest is cleared
+        instead (the next failure stores the new one, and `loop_bump` never resets on an empty one), so the
+        count survives. Local marker in `metadata`; never touches claims, fingerprints or the schema.
+        Never raises: the loop guard must not break opening the index.
+        """
+        try:
+            if con.execute("SELECT value FROM metadata WHERE key='loop_artifact_algo'").fetchone():
+                return
+            con.execute("UPDATE loop_entries SET artifact=NULL WHERE artifact IS NOT NULL")
+            con.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('loop_artifact_algo','2')")
         except Exception:
             pass
 
@@ -170,6 +226,7 @@ class Store:
             con.execute("CREATE INDEX IF NOT EXISTS idx_fp_alias_canonical ON fp_alias(canonical_fp)")
             self._migrate_events_detail(con)
             self._init_v2(con)
+            self._reset_loop_artifacts(con)
 
     def _init_v2(self, con: sqlite3.Connection) -> None:
         """Create the additive v2 graph beside the untouched v1 claim table."""
@@ -1440,8 +1497,10 @@ class Store:
             old_fp = str(existing.get("fp") or "")
             old_art = str(existing.get("artifact") or "")
             if existing.get("state") == "closed":
+                # A pass that changed the tree ended the episode: the next failure is try 1 of a new one
+                # (the close stays in the history), not the old count plus one.
                 event = "reopen"
-                tries = int(existing.get("tries") or 0) + 1
+                tries = 1
                 reset_reason = str(existing.get("reset_reason") or "")
             elif fp and old_fp and fp != old_fp:
                 event = "reset"

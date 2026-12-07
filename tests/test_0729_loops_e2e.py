@@ -119,7 +119,7 @@ def test_run_subprocess_close_at_tries_1_is_quiet(tmp_path: Path):
 
 
 def test_run_subprocess_refuses_third_try_then_resets_closes_and_reopens(tmp_path: Path):
-    """Fail x2, refuse the 3rd, reset on an artifact change, close on success, reopen without dropping the count."""
+    """Fail x2, refuse the 3rd, reset on an artifact change, close on success, reopen as a fresh episode."""
     repo = tmp_path / "repo"
     _init_repo(repo, "import sys\nsys.exit(1)\n")
     db = str(tmp_path / "ix.sqlite")
@@ -161,16 +161,17 @@ def test_run_subprocess_refuses_third_try_then_resets_closes_and_reopens(tmp_pat
     assert closed.get("reset_reason") == "artifact-changed"
     assert public_loop(closed) == _mcp_loop(db)
 
-    # The same failure reopens the same key without dropping the count.
+    # The same failure reopens the same key as a new episode: a pass that changed the tree ended the old one.
     (repo / "app.py").write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
     reopen = _run(tmp_path, db, repo, env)
     assert reopen.returncode == 1
     opened = _latest(db, repo)
     assert opened and opened["key"] == closed["key"]
     assert opened["state"] == "open"
-    assert opened["tries"] == 3
-    assert opened["stop"] is True
+    assert opened["tries"] == 1
+    assert opened["stop"] is False
     assert any(h.get("event") == "reopen" for h in opened["history"])
+    assert any(h.get("event") == "close" for h in opened["history"])
     assert public_loop(opened) == _mcp_loop(db)
 
 
