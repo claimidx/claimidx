@@ -124,6 +124,24 @@ def test_init_drops_user_skill_and_cursor_hooks(tmp_path, capsys, monkeypatch):
     assert again["harness"]["skills"]["claude"]["status"] == "present"
 
 
+def test_cursor_after_shell_without_an_exit_code_is_not_captured(tmp_path, capsys, monkeypatch):
+    """0.7.37 (D1): an exit-less afterShellExecution is never a failure, whatever its output says."""
+    db = str(tmp_path / "ix.sqlite")
+    assert main(["--db", db, "seed"]) == 0
+    capsys.readouterr()
+    payload = json.dumps(
+        {
+            "hook_event_name": "afterShellExecution",
+            "command": "npx tsc --noEmit",
+            "output": "TypeError: params is a Promise\n",
+            "duration": 12,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", StringIO(payload))
+    assert main(["--db", db, "hook", "--eco", "npm", "--dep", "next@15.0.0"]) == 0
+    assert "CLAIMIDX verdict" not in capsys.readouterr().out
+
+
 def test_cursor_after_shell_failure_asks(tmp_path, capsys, monkeypatch):
     db = str(tmp_path / "ix.sqlite")
     assert main(["--db", db, "seed"]) == 0
@@ -133,6 +151,7 @@ def test_cursor_after_shell_failure_asks(tmp_path, capsys, monkeypatch):
             "hook_event_name": "afterShellExecution",
             "command": "npx tsc --noEmit",
             "output": "TypeError: params is a Promise\n",
+            "exit_code": 2,
             "duration": 12,
         }
     )
@@ -188,6 +207,7 @@ def test_gemini_after_tool_failure_asks(tmp_path, capsys):
             "tool_name": "run_shell_command",
             "tool_input": {"command": "npx tsc --noEmit"},
             "tool_response": "TypeError: params is a Promise\n",
+            "exitCode": 1,
         }
     )
     rc = main(["--db", db, "hook", "--eco", "npm", "--dep", "next@15.0.0", "--err", payload])
@@ -210,6 +230,7 @@ def test_gemini_after_agent_does_not_block(tmp_path, capsys):
             "tool_input": {"command": "python app.py"},
             "cwd": str(tree),
             "tool_response": {"llmContent": "ModuleNotFoundError: No module named 'json'\n"},
+            "exitCode": 1,
         }
     )
     assert main(["--db", db, "hook", "--err", fail]) == 0

@@ -292,6 +292,10 @@ def cmd_hook(ns: argparse.Namespace) -> int:
     raw = (getattr(ns, "err", None) or "").strip() or sys.stdin.read()
     err, event = extract_hook_err(raw)
     failed = hook_is_failure(raw, event, err)
+    from .hook import capturable_failure
+
+    if err and not failed and not capturable_failure(raw, event, err):
+        err = None  # 0.7.37: a JSON tool event without a nonzero exit (or failure event) is never captured
     # Grok/Cursor fire PostToolUse (or afterShellExecution) for a failed shell.
     # AfterAgent/SessionEnd are Gemini (and similar) end-of-turn events: remind, never block.
     if event in {"PostToolUse", "SessionStart", "Stop", "AfterAgent", "SessionEnd", "SubagentStop"} and not failed:
@@ -2022,6 +2026,9 @@ def cmd_init(ns: argparse.Namespace) -> int:
             indent=2,
         )
     )
+    note = ((harness or {}).get("cursor_hooks") or {}).get("note")
+    if note:
+        print(note, file=sys.stderr)  # one line: exit-less events are not captured; `claimidx run` is the way there
     return 0
 
 
@@ -2268,6 +2275,10 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
             True,
             f"{'installed' if cursor_hooked else 'missing; claimidx init writes ~/.cursor/hooks.json'} {chp}",
         )
+        if cursor_hooked:
+            from .hook import EXITLESS_NOTE
+
+            add("exit-codes", True, EXITLESS_NOTE.removeprefix("CLAIMIDX note: "))
     else:
         add("cursor-hooks", True, f"skip ({chp})")
     gp = grok_config_path()

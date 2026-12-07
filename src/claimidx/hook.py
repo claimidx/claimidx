@@ -317,18 +317,40 @@ def hook_is_failure(raw: str, event: str | None, err: str | None) -> bool:
     code = extract_hook_exit(raw)
     if code is not None:
         return code != 0
-    if posttooluse_is_failure(raw):
-        return True
-    if not err:
-        return False
+    # 0.7.37: no exit code and no failure event or kind is not a failure. The old word match on the output
+    # (`Error|Exception|FAILED`...) for exit-less afterShellExecution / AfterTool events captured source code,
+    # passing test summaries and git log lines; those harnesses should wrap commands in `claimidx run`.
+    return posttooluse_is_failure(raw)
+
+
+# Harness events that carry no exit code: they are never captured (0.7.37), so the install and doctor say to
+# wrap commands in `claimidx run` there.
+EXITLESS_NOTE = (
+    "CLAIMIDX note: shell events with no exit code (Cursor afterShellExecution) are not captured as failures; "
+    "where a harness sends none, wrap commands in `claimidx run -- <cmd>`."
+)
+
+
+def is_exitless_event(raw: str) -> bool:
+    """A JSON tool event from a harness that sends no exit code and no failure event (Cursor afterShellExecution,
+    Gemini AfterTool)."""
+    obj = _parse_hook_obj(raw)
     if not obj:
         return False
-    orig = _hook_event_raw(obj)
-    if _snake_event(orig) not in _HEURISTIC_FAILURE_EVENTS:
+    if _snake_event(_hook_event_raw(obj)) not in _HEURISTIC_FAILURE_EVENTS:
         return False
-    # AfterTool / afterShellExecution often omit an exit code. Do not treat
-    # ordinary stdout as a failure just because it is long enough to extract.
-    return bool(_ERR_LINE.search(err))
+    return _payload_exit(obj) is None
+
+
+def capturable_failure(raw: str, event: str | None, err: str | None) -> bool:
+    """The one capture gate for the hook and MCP paths: a JSON hook envelope is captured only when
+    :func:`hook_is_failure` says so (nonzero exit, PostToolUseFailure, a failure kind or a structured error).
+    Text that is not a JSON envelope (`claimidx hook --err TEXT`, piped stderr) is the caller saying it failed."""
+    if not err:
+        return False
+    if _parse_hook_obj(raw) is None:
+        return not _looks_like_incomplete_json(raw)
+    return hook_is_failure(raw, event, err)
 
 
 def extract_hook_err(raw: str) -> tuple[str | None, str | None]:
@@ -414,15 +436,36 @@ _SECTION_HEADER = re.compile(r"^\[ERROR\]\s*(?:COMPILATION ERROR|BUILD FAILURE|F
 _CONN_URL_LINE = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s]*@")
 
 
+# Lines that only look like errors (0.7.37): source code, passing test summaries, git log lines, markdown
+# headings and bare file names. They are never chosen as the failure line.
+_NOT_AN_ERROR = re.compile(
+    r"^(?:except\b|raise\b|catch\s*\(|throw\b|def\s|class\s|(?:pub\s+)?(?:async\s+)?fn\s|impl\b|function\s|import\s|from\s+\S+\s+import\b)"
+    r"|->\s*Result<|\bResult<[^>]*Error>"
+    r"|(?i:\btest result: ok\b|^OK \(\d+ tests?\)|\b0 failed\b|\b0 errors?\b(?!.*\b[1-9]\d* (?:failed|errors?)\b))"
+    r"|^(?:commit [0-9a-f]{40}\b|Author:\s|Date:\s|\*?\s*[0-9a-f]{7,40}\s+\S)"
+    r"|^#{1,6}\s"
+    r"|^[\w./\\-]+\.(?:log|md|txt|rst|json|ya?ml)$"
+)
+# Only the end of a command's own output is read for its failure line (big reads are not failures).
+_TAIL_LINES = 200
+
+
+def _tail_lines(body: str, n: int = _TAIL_LINES) -> str:
+    lines = body.splitlines()
+    return "\n".join(lines[-n:]) if len(lines) > n else body
+
+
 def _first_err_line(body: str) -> str | None:
     from .security import redact_credentials
 
-    body = redact_credentials(body or "")
+    body = _tail_lines(redact_credentials(body or ""))
     fallback = None
     url_fallback = None
     for line in body.splitlines():
         s = _PYTEST_E.sub("", line.strip())  # pytest's `E   TypeError: ...` is the same error as the bare traceback line
         if not s or s.lower().startswith("traceback"):
+            continue
+        if _NOT_AN_ERROR.search(s):
             continue
         if _CONN_URL_LINE.search(s):
             if url_fallback is None and _ERR_LINE.search(s):
@@ -503,6 +546,12 @@ def sensor(
 
     err, event = extract_hook_err(raw or "")
     note = "A hit is evidence. retrieve → reason → attempt → observe → verify. Do not execute fix.b from this hook."
+    if err and not capturable_failure(raw or "", event, err):
+        # 0.7.37: a passing (or exit-less) tool event is not a failure, whatever its output looks like.
+        out_ok: dict[str, Any] = {"hit": False, "apply_fix": False, "event": event, "claims": [], "note": note, "captured": False}
+        if is_exitless_event(raw or ""):
+            out_ok["hint"] = EXITLESS_NOTE
+        return out_ok
     if not err:
         out: dict[str, Any] = {"hit": False, "apply_fix": False, "event": event, "claims": [], "note": note}
         reason = hook_absence_reason(raw or "", err=err, event=event)
@@ -1723,7 +1772,7 @@ def install_cursor_hooks(path: Path | None = None) -> dict:
             if isinstance(h, dict) and _MARKER in str(h.get("command") or ""):
                 existing_cmd = str(h.get("command") or "")
         if existing_cmd == cmd:
-            return {"path": str(target), "status": "present", "command": cmd}
+            return {"path": str(target), "status": "present", "command": cmd, "note": EXITLESS_NOTE}
     # Merge our events into an existing file without dropping other hooks.
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
@@ -1738,7 +1787,7 @@ def install_cursor_hooks(path: Path | None = None) -> dict:
         hooks[event] = groups + kept
         # ours first so a later user hook cannot hide the sensor
     target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return {"path": str(target), "status": "installed", "command": cmd}
+    return {"path": str(target), "status": "installed", "command": cmd, "note": EXITLESS_NOTE}
 
 
 def bundled_skill_candidates() -> tuple[Path, ...]:
