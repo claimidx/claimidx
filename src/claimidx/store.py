@@ -83,9 +83,10 @@ class Store:
                     continue
                 clash = con.execute("SELECT * FROM loop_entries WHERE key=? AND task=?", (key, new)).fetchone()
                 if clash:
-                    # Two spellings of one task collapse to one row. The row seen last supplies its fields; the
-                    # count never drops (a later tries=1 must not erase an earlier tries=3), and the earlier
-                    # first_seen and both histories are kept.
+                    # Two spellings of one task collapse to one row. The row seen last supplies its fields, except
+                    # that an empty fp/command/artifact never erases the older row's value; the count never drops
+                    # (a later tries=1 must not erase an earlier tries=3), and the earlier first_seen and both
+                    # histories are kept.
                     mine = con.execute("SELECT * FROM loop_entries WHERE key=? AND task=?", (key, task)).fetchone()
                     if mine is None:
                         continue
@@ -98,13 +99,13 @@ class Store:
                         (
                             key,
                             new,
-                            newer["fp"],
-                            newer["command"],
+                            newer["fp"] or older["fp"],
+                            newer["command"] or older["command"],
                             min(str(older["first_seen"]), str(newer["first_seen"])),
                             newer["last_seen"],
                             max(int(older["tries"]), int(newer["tries"])),
                             newer["state"],
-                            newer["artifact"],
+                            newer["artifact"] or older["artifact"],
                             newer["reset_reason"],
                             merged,
                         ),
@@ -1501,7 +1502,7 @@ class Store:
                 # (the close stays in the history), not the old count plus one.
                 event = "reopen"
                 tries = 1
-                reset_reason = str(existing.get("reset_reason") or "")
+                reset_reason = ""  # the close reason (often artifact-changed) belongs to the old episode; the history keeps it
             elif fp and old_fp and fp != old_fp:
                 event = "reset"
                 reset_reason = "fingerprint-changed"
