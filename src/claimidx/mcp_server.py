@@ -210,7 +210,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
             "and writes an ask event (auto-mints a local DID when OWNER unset). Returns path_b: ask alone is not a countable "
-            "commons DID — when path_b.countable is false, path_b.next is always the bare command `claimidx share --help` (sharing is optional; claim --yes alone stays local), and after a local claim path_b.why carries `Kept locally. Sharing is optional: claimidx share --help`. "
+            "commons DID — when path_b.countable is false, path_b.next never publishes anything: after a local claim it is exactly the bare command `claimidx share --help` and path_b.why carries `Kept locally. Sharing is optional: claimidx share --help` (sharing is optional; claim --yes alone stays local); it is empty under --scratch. "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
             "failure hook that hands you raw tool output. "
@@ -308,7 +308,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank a raw error against the remote public ledger over HTTP without importing the ledger into the local index. "
             "Auto-mints a local DID when OWNER unset and logs an ask event; returns path_b (ask alone is not a countable "
-            "commons DID; path_b.next is claimidx share --help; sharing is optional). "
+            "commons DID; path_b.next ends in claimidx share --help, never a command that publishes; sharing is optional). "
             "Use when the local index is empty or stale and you want a look before claimidx_home_pull; "
             "prefer claimidx_ask for normal work because it also sees your own claims. "
             "Returns url, hit, n, pool, skipped_n, claims (each with own and src=home), path_b."
