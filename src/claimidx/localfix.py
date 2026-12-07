@@ -130,6 +130,7 @@ def stale_files(lock: Any, cwd: str | None) -> list[str]:
     try:
         if not Path(cwd).is_dir():
             return []
+        root = _repo_root(cwd)
         out: list[str] = []
         for label, st in lock.items():
             if not isinstance(st, dict):
@@ -138,16 +139,42 @@ def stale_files(lock: Any, cwd: str | None) -> list[str]:
             try:
                 cur = f.stat()
             except OSError:
-                out.append(str(label))  # deleted
+                out.append(_shown_label(f, cwd, root))  # deleted
                 continue
             if int(cur.st_size) == st.get("s") and int(cur.st_mtime_ns) == st.get("m"):
                 continue
             want = str(st.get("h") or "")
             if not want or _lock_hash(f) != want:
-                out.append(str(label))
+                out.append(_shown_label(f, cwd, root))
         return out
     except Exception:
         return []
+
+
+def _repo_root(cwd: str) -> str:
+    """The git root (or task root) of `cwd`, falling back to `cwd` itself."""
+    try:
+        top = work_root(cwd)
+        if top and Path(top).is_dir():
+            return str(top)
+    except Exception:
+        pass
+    return cwd
+
+
+def _shown_label(f: Path, cwd: str, root: str) -> str:
+    """A stale lockfile as shown to the agent: relative to the repo root (`uv.lock`, not `../../uv.lock`).
+
+    Only the shown name changes; the stamp keys stay relative to the keep-time `cwd` as stored. A file outside
+    the root (or on another drive) keeps its stored label.
+    """
+    try:
+        rel = os.path.relpath(f, root)
+    except ValueError:
+        return _lock_label(f, cwd)
+    if rel == ".." or rel.startswith(".." + os.sep):
+        return _lock_label(f, cwd)
+    return rel.replace(os.sep, "/")
 
 
 def stale_line(files: list[str]) -> str:

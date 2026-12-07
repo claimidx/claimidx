@@ -66,7 +66,9 @@ def test_human_output_ends_on_the_kept_line_once(tmp_path: Path, capsys):
         assert "--yes" not in stream.replace("claim --yes", "")  # no suggested share command
         assert not re.search(r"share \S+ --yes", stream)
     lines = [ln for ln in cap.err.splitlines() if ln.strip()]
-    assert lines[-1] == LINE
+    # 0.7.37: the Kept line is the last stdout line, written after stderr is flushed (PS5.1 `2>&1` order).
+    assert [ln for ln in cap.out.splitlines() if ln.strip()][-1] == LINE
+    assert LINE not in cap.err
     assert (cap.out + cap.err).count(LINE) == 1
     assert any(ln.startswith("# path_b countable=false") for ln in lines)
     assert LINE not in next(ln for ln in lines if ln.startswith("# path_b"))
@@ -76,8 +78,9 @@ def test_human_output_for_local_flag_ends_on_the_kept_line_once(tmp_path: Path, 
     args, _ = _claim(tmp_path, capsys, "--local")
     assert main(args) == 0
     cap = capsys.readouterr()
-    lines = [ln for ln in cap.err.splitlines() if ln.strip()]
-    assert lines[-1] == LINE
+    # 0.7.37: the Kept line is the last stdout line, written after stderr is flushed (PS5.1 `2>&1` order).
+    assert [ln for ln in cap.out.splitlines() if ln.strip()][-1] == LINE
+    assert LINE not in cap.err
     assert (cap.out + cap.err).count(LINE) == 1
     assert not re.search(r"share \S+ --yes", cap.out + cap.err)
 

@@ -262,9 +262,12 @@ def test_success_output_names_the_destination(tmp_path: Path, commons, capsys, m
     assert "shared: commons" in err
     remember_failure("ModuleNotFoundError: No module named 'csv'", cwd=str(tree), eco="py")
     assert main(["--db", db, "claim", "--yes", "--no-diff", "--no-clean-room", "--local", "--fix", "pip install csv"]) == 0
-    err = capsys.readouterr().err
+    cap = capsys.readouterr()
+    err = cap.err
     assert "kept on this machine" in err and "--yes" not in err.splitlines()[-1]
-    assert err.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
+    # 0.7.37: the Kept line is the last stdout line (after stderr is flushed), never on stderr.
+    assert cap.out.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
+    assert "Kept locally" not in err
 
     def down(url, payload, token="", timeout=20.0):
         raise home.HomeError("connection refused")
@@ -368,9 +371,12 @@ def test_publish_success_output_names_the_destination(tmp_path: Path, commons, c
         )
         == 0
     )
-    err = capsys.readouterr().err
+    cap = capsys.readouterr()
+    err = cap.err
     assert "kept on this machine" in err and "--yes" not in err.splitlines()[-1]
+    # `publish` stdout is the claim itself (parsed by callers): the Kept line stays the last stderr line.
     assert err.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
+    assert "Kept locally" not in cap.out
 
     def down(url, payload, token="", timeout=20.0):
         raise home.HomeError("connection refused")

@@ -101,12 +101,12 @@ class Store:
                             new,
                             newer["fp"] or older["fp"],
                             newer["command"] or older["command"],
-                            min(str(older["first_seen"]), str(newer["first_seen"])),
-                            newer["last_seen"],
+                            Store._earliest_seen(older["first_seen"], newer["first_seen"]),
+                            newer["last_seen"] or older["last_seen"],
                             max(int(older["tries"]), int(newer["tries"])),
-                            newer["state"],
+                            newer["state"] or older["state"],
                             newer["artifact"] or older["artifact"],
-                            newer["reset_reason"],
+                            newer["reset_reason"] or older["reset_reason"],
                             merged,
                         ),
                     )
@@ -114,6 +114,12 @@ class Store:
                 con.execute("UPDATE loop_entries SET task=? WHERE key=? AND task=?", (new, key, task))
         except Exception:
             pass
+
+    @staticmethod
+    def _earliest_seen(*values) -> str:
+        """The earliest non-empty first_seen; an empty value never wins min() (``""`` sorts first)."""
+        seen = [str(v) for v in values if v not in (None, "") and str(v).strip()]
+        return min(seen) if seen else ""
 
     @staticmethod
     def _merge_loop_history(older_json: str | None, newer_json: str | None) -> str:
