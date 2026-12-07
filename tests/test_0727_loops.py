@@ -200,7 +200,7 @@ def test_artifact_change_resets_with_reason(tmp_path: Path):
     assert reset["reset_reason"] == "artifact-changed"
 
 
-def test_close_reopen_keeps_the_count(tmp_path: Path):
+def test_close_then_the_same_failure_starts_a_new_episode_at_try_one(tmp_path: Path):
     store = Store(tmp_path / "ix.sqlite")
     task = loop_task(str(tmp_path))
     key = loop_key("err C", "cmd", 1, "err C")
@@ -210,7 +210,8 @@ def test_close_reopen_keeps_the_count(tmp_path: Path):
     assert closed and closed["state"] == "closed" and closed["tries"] == 2
     reopened = store.loop_bump(key, task=task, fp="fp", command="cmd", artifact="a2")
     assert reopened["state"] == "open"
-    assert reopened["tries"] == 3
+    assert reopened["tries"] == 1  # the pass ended the episode: not the old 2 plus one
+    assert reopened["stop"] is False
     assert reopened["event"] == "reopen"
     assert any(h.get("event") == "close" for h in reopened["history"])
 
