@@ -362,6 +362,9 @@ def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
         lines.append(f"<own-fix fix.k={r.get('fix_k') or 'unknown'}>\n{shown}\n</own-fix>")
     else:
         lines.append(f"No diff was kept; `{r.get('command') or 'the command'}` passed after you changed something in {where}.")
+    failed = " ".join(str(r.get("err") or "").split())
+    if failed:
+        lines.append(f"failed with: {failed if len(failed) <= 160 else failed[:160] + ' …'}")
     check = str(r.get("eval") or r.get("command") or "")
     if check:
         lines.append(f"check: {check}")

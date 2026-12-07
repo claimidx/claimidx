@@ -297,3 +297,37 @@ def test_config_file_is_private(pair):
     if os.name == "nt":
         pytest.skip("POSIX modes")
     assert stat.S_IMODE(privsync.config_file().stat().st_mode) == 0o600
+
+
+def test_synced_fix_carries_the_failing_error_and_the_passing_check(pair, monkeypatch, no_network):
+    """0.7.35 (j): a synced fix arrives with err, command and eval, and recall shows them, not only the diff."""
+    a, b, sa, code, shared = pair
+    _keep(sa)
+    assert privsync.run(sa)["exported"] == 1
+    sb = b.use(monkeypatch)
+    privsync.join(code, str(shared), "hub")
+    assert privsync.run(sb)["imported"] == 1
+    got = localfix.recall_fp(sb, FP)
+    assert got
+    assert got["err"] == "ImportError: cannot import name 'x'"
+    assert got["command"] == "pytest -q" and got["eval"] == "pytest -q"
+    assert got["fix_b"] == FIX
+    text = localfix.format_recall(got)
+    assert "failed with: ImportError: cannot import name 'x'" in text
+    assert "check: pytest -q" in text
+    assert FIX.splitlines()[1] in text
+    assert "on your machine desk" in text
+    # the private record is not a claim: nothing was added to the claims table
+    assert _claims(sb) == 0
+
+
+def test_recall_without_a_stored_error_has_no_failed_with_line():
+    text = localfix.format_recall({"fp": FP, "fix_k": "pin", "fix_b": FIX, "eval": "pytest -q", "ts": "2026-12-07T00:00:00+00:00"}, now=1_800_000_000.0)
+    assert "failed with:" not in text and "check: pytest -q" in text
+
+
+def test_failed_with_line_is_one_short_line():
+    long_err = "Boom: " + "x" * 400 + "\nsecond line"
+    text = localfix.format_recall({"fp": FP, "err": long_err, "fix_b": FIX, "ts": "2026-12-07T00:00:00+00:00"}, now=1_800_000_000.0)
+    line = next(ln for ln in text.splitlines() if ln.startswith("failed with:"))
+    assert len(line) < 190 and "second line" not in line
