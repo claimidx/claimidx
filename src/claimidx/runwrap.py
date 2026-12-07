@@ -208,8 +208,14 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             out["loop_line"] = line
             if emit:
                 sys.stderr.write(line + "\n")
+    from .cmdnorm import same_command
+    from .env import clear_pending, pending_failure
+
     rec = last_failure()
-    if not rec or rec.get("nudged") or " ".join(str(rec.get("command") or "").split()) != " ".join(cmd.split()):
+    from_pending = False
+    if not rec or rec.get("nudged") or not same_command(str(rec.get("command") or ""), cmd):
+        rec, from_pending = pending_failure(cmd), True
+    if not rec or rec.get("nudged") or not same_command(str(rec.get("command") or ""), cmd):
         return out
     try:
         from .claim import draft_claim
@@ -224,16 +230,19 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         kept = record_fix(store, rec, draft, cmd)
     except Exception:
         kept = None
-    remember_failure(
-        str(rec["err"]),
-        command=cmd,
-        cwd=str(rec.get("cwd") or root),
-        eco=str(rec.get("eco") or ""),
-        rt=str(rec.get("rt") or ""),
-        event="fixed",
-        fp=str(rec.get("fp") or ""),
-        extra={"nudged": True, "interpreter": str(rec.get("interpreter") or "")},
-    )
+    if from_pending:
+        clear_pending(cmd)  # last_failure belongs to another command now: leave it alone
+    else:
+        remember_failure(
+            str(rec["err"]),
+            command=cmd,
+            cwd=str(rec.get("cwd") or root),
+            eco=str(rec.get("eco") or ""),
+            rt=str(rec.get("rt") or ""),
+            event="fixed",
+            fp=str(rec.get("fp") or ""),
+            extra={"nudged": True, "interpreter": str(rec.get("interpreter") or "")},
+        )
     from .hook import _record_claim_hint
 
     line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}"

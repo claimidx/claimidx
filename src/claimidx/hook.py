@@ -566,22 +566,85 @@ def sensor(
 
 
 def _same_command(a: str, b: str) -> bool:
-    return bool(a) and bool(b) and " ".join(a.split()) == " ".join(b.split())
+    from .cmdnorm import same_command
+
+    return same_command(a, b)
+
+
+_CALL_ID_KEYS = ("tool_use_id", "toolUseId", "tool_call_id", "toolCallId", "call_id", "callId")
+
+
+def hook_call_id(raw: str) -> str:
+    """The harness's id for this tool call, when the payload carries one. ``""`` otherwise."""
+    obj = _parse_hook_obj(raw)
+    if not obj:
+        return ""
+    for key in _CALL_ID_KEYS:
+        val = obj.get(key)
+        if isinstance(val, (str, int)) and str(val).strip():
+            return str(val).strip()[:120]
+    return ""
+
+
+def output_digest(body: str) -> str:
+    """16 hex of sha256 over the command's own output (local only: tells two runs apart, stores no text)."""
+    import hashlib
+
+    return hashlib.sha256((body or "").encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def hook_pass_exit(raw: str) -> bool:
+    """True when this success event really is a pass: exit 0, or a PostToolUse from a harness that reports
+    failures as their own event (PostToolUseFailure / a failure kind). An exit-less `after_*` event is not a pass."""
+    code = extract_hook_exit(raw)
+    if code is not None:
+        return code == 0
+    obj = _parse_hook_obj(raw)
+    if obj is None:
+        return False
+    orig = _hook_event_raw(obj)
+    if not orig:
+        return True  # no event name: the caller already routed it as PostToolUse
+    if _snake_event(orig) in _HEURISTIC_FAILURE_EVENTS:
+        return False
+    return canon_hook_event(orig) == "PostToolUse"
+
+
+def distinct_invocation(raw: str, rec: dict, *, body: str = "", now: float | None = None) -> bool:
+    """False when this success event is the failing call itself seen again (a second hook surface)."""
+    call = hook_call_id(raw)
+    was = str(rec.get("call_id") or "")
+    if call and was:
+        return call != was
+    now = time.time() if now is None else now
+    quick = now - float(rec.get("ts") or 0) < 2
+    same_out = bool(rec.get("out_digest")) and rec.get("out_digest") == output_digest(body)
+    return not (quick and same_out)
 
 
 def success_nudge(raw: str, store) -> str | None:
-    """PostToolUse: the remembered failure's command just passed. Say so, once, with the draft."""
-    from .env import last_failure, remember_failure
+    """PostToolUse: a remembered failure's command (the same normalized command) just passed. Say so, once.
 
-    rec = last_failure()
-    if not rec or rec.get("nudged"):
-        return None
+    A pass is the same command (``cmdnorm.norm_command``), in a distinct invocation, with exit 0 (or a
+    PostToolUse from a harness with its own failure event). Unrelated commands in between do not lose the
+    failure: it stays pending under its command.
+    """
+    from .env import clear_pending, last_failure, pending_failure, remember_failure
+
     obj = _parse_hook_obj(raw)
     if obj is not None and _tool_not_completed(obj):
         return None  # failure_type:cancelled (or any kind) is not a pass, even when it is not a failure either
+    if not hook_pass_exit(raw):
+        return None
     ctx = extract_hook_context(raw)
     cmd = ctx.get("command", "")
-    if not _same_command(cmd, str(rec.get("command") or "")):
+    rec = last_failure()
+    from_pending = False
+    if not rec or rec.get("nudged") or not _same_command(cmd, str(rec.get("command") or "")):
+        rec, from_pending = pending_failure(cmd), True
+    if not rec or rec.get("nudged") or not _same_command(cmd, str(rec.get("command") or "")):
+        return None
+    if not distinct_invocation(raw, rec, body=ctx.get("body", "")):
         return None
     closed_loop = None
     try:
@@ -607,16 +670,19 @@ def success_nudge(raw: str, store) -> str | None:
     except Exception:
         kept = None
     rec["nudged"] = True
-    remember_failure(
-        str(rec["err"]),
-        command=cmd,
-        cwd=str(rec.get("cwd") or ""),
-        eco=str(rec.get("eco") or ""),
-        rt=str(rec.get("rt") or ""),
-        event="fixed",
-        fp=str(rec.get("fp") or ""),
-        extra={"nudged": True},
-    )
+    if from_pending:
+        clear_pending(cmd)  # last_failure belongs to another command now: leave it alone
+    else:
+        remember_failure(
+            str(rec["err"]),
+            command=cmd,
+            cwd=str(rec.get("cwd") or ""),
+            eco=str(rec.get("eco") or ""),
+            rt=str(rec.get("rt") or ""),
+            event="fixed",
+            fp=str(rec.get("fp") or ""),
+            extra={"nudged": True},
+        )
     line = f"CLAIMIDX fixed: `{cmd}` now passes after failing with: {rec['err'][:120]}"
     if kept:
         from .localfix import kept_line
