@@ -162,14 +162,16 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             from .localfix import episode_start, recall_fp
 
             prev = last_failure()
-            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev, env=q, command=cmd)
+            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev, env=q, command=cmd, surface="run")
             started = episode_start(prev, fp)
             if started is not None:
                 extra = {**(extra or {}), "first_ts": started}
         except Exception:
             recalled = None
         if recalled:
-            extra = {**(extra or {}), "recalled_ts": recalled["recalled_ts"]}
+            from .usage import match_label
+
+            extra = {**(extra or {}), "recalled_ts": recalled["recalled_ts"], "recall_match": match_label(str(recalled.get("match") or ""))}
         remember_failure(err, command=cmd, cwd=root, eco=guess["eco"], rt=guess["rt"], event="run", fp=fp, extra=extra)
         entry = apply_failure(store, command=cmd, rc=rc, output=output, cwd=root, fp=fp)
         _emit_loop(out, entry, emit=emit)

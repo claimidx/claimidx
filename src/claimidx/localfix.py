@@ -185,6 +185,42 @@ def stale_line(files: list[str]) -> str:
     return f"CLAIMIDX this fix may be stale: {shown} changed since it was kept. Re-run the check before reusing it."
 
 
+def _usage_pass(store, prior: dict[str, Any], rec: dict[str, Any], command: str, *, now: float, tree_changed: bool) -> None:
+    """0.7.37 local usage row for a pass after a recall: did the agent use it, how many tries, how long."""
+    try:
+        from .cmdnorm import norm_command
+        from .usage import log as usage_log
+        from .usage import queried_since
+
+        fp = str(prior.get("fp") or rec.get("fp") or "")
+        recalled = float(rec.get("recalled_ts") or 0)
+        since = datetime.fromtimestamp(recalled, UTC).isoformat(timespec="seconds") if recalled else ""
+        if since and queried_since(store, fp, since):
+            used = "recall_json"
+        elif tree_changed:
+            used = "rerun_changed_tree"
+        else:
+            used = "none"
+        cmd = command or str(rec.get("command") or "")
+        ep = _read_episodes().get(_episode_key(str(rec.get("fp") or fp), cmd, str(rec.get("cwd") or ""))) or {}
+        usage_log(
+            store,
+            "pass",
+            now=now,
+            fp=fp,
+            command_norm=norm_command(cmd),
+            match=str(rec.get("recall_match") or ""),
+            has_fix_text=bool(str(prior.get("fix_b") or "").strip()),
+            used=used,
+            outcome="pass",
+            tries=int(ep.get("n") or 0) + 1,
+            wall_s=max(0.0, now - recalled) if recalled else None,
+            cwd=str(rec.get("cwd") or ""),
+        )
+    except Exception:
+        pass
+
+
 def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command: str, *, now: float | None = None) -> dict[str, Any] | None:
     """Keep the fix that just made `command` pass. Fail-open; returns the stored record or None."""
     if not enabled():
@@ -221,6 +257,7 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
     if prior and prior.get("kind") == KIND and rec.get("recalled_ts"):
         # This pass followed a recall of the stored fix: keep the first record, it is the one that worked.
         _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
+        _usage_pass(store, prior, rec, command, now=now, tree_changed=moved or bool(fix_b.strip()))
         return {**prior, **_refresh_lock(store, fp, prior, rec_cwd), "reused": True}
     if prior and prior.get("kind") == KIND and str(prior.get("fix_b") or "").strip() and not fix_b.strip():
         # Never trade a kept fix for an empty one (a later pass with no diff, or a check-only capture).
@@ -517,6 +554,7 @@ def recall_fp(
     now: float | None = None,
     env: dict[str, Any] | None = None,
     command: str = "",
+    surface: str = "",
 ) -> dict[str, Any] | None:
     """Hook/run path: the stored fix for this fingerprint (or, in the same repo, the same error text), or None.
 
@@ -553,6 +591,25 @@ def recall_fp(
         out["cap"] = recall_cap(shown)
     else:
         out["cap"] = "note" if again is not None else "full"
+    if surface != "recall":  # an explicit `claimidx recall` logs a query row instead (see :func:`recall`)
+        from .cmdnorm import norm_command
+        from .usage import log as usage_log
+        from .usage import match_label
+
+        usage_log(
+            store,
+            "recall" if out["cap"] == "full" else "repeat",
+            now=now,
+            fp=str(data.get("fp") or fp),
+            command_norm=norm_command(command),
+            surface=surface,
+            via=via,
+            match=match_label(via),
+            cap=out["cap"],
+            shown=shown or (1 if again is None else 2),
+            has_fix_text=bool(str(data.get("fix_b") or "").strip()),
+            cwd=cwd or "",
+        )
     if stale:
         out["stale"] = True
         out["stale_files"] = stale
@@ -881,12 +938,31 @@ def recall(
     base["fp"] = key["fp"]
     try:
         st = _open_store(store)
-        got = recall_fp(st, key["fp"], err=key["err"], cwd=key.get("cwd") or cwd, env=key)
+        got = recall_fp(st, key["fp"], err=key["err"], cwd=key.get("cwd") or cwd, env=key, surface="recall")
     except Exception as e:
         return {**base, "ok": False, "reason": "error", "text": f"local index unavailable: {type(e).__name__}"}
     if not got:
         return {**base, "reason": "no-match", "text": "No fix kept on this machine for this failure. Solve it, then capture the fix once the check passes."}
     now = time.time()
+    try:
+        from .cmdnorm import norm_command
+        from .usage import log as usage_log
+        from .usage import match_label
+
+        usage_log(
+            st,
+            "query",
+            fp=str(got.get("fp") or ""),
+            command_norm=norm_command(command),
+            surface="recall",
+            via=str(got.get("match") or ""),
+            match=match_label(str(got.get("match") or "")),
+            has_fix_text=bool(str(got.get("fix_b") or "").strip()),
+            used="recall_json",
+            cwd=str(key.get("cwd") or cwd or ""),
+        )
+    except Exception:
+        pass
     match = got.get("match") or "fingerprint"
     strength = got.get("strength") or ("weak" if match == "error" else "exact")
     res = {

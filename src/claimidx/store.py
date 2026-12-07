@@ -6,7 +6,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -217,6 +217,10 @@ class Store:
             )
             con.execute("CREATE INDEX IF NOT EXISTS idx_loop_task ON loop_entries(task, last_seen)")
             self._canon_loop_tasks(con)
+            from .usage import SCHEMA as _USAGE_SCHEMA
+
+            con.execute(_USAGE_SCHEMA)  # 0.7.37: local-only usage log (claimidx stats); never synced or shared
+            con.execute("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_log(ts)")
             con.execute(
                 """
                 CREATE TABLE IF NOT EXISTS fp_alias (
@@ -1621,6 +1625,57 @@ class Store:
                 (claim_id, *kinds),
             ).fetchone()
         return row is not None
+
+    # --- 0.7.37 local usage log (never synced, shared or exported) ----------------------------------
+    _USAGE_COLS = (
+        "ts",
+        "event",
+        "fp",
+        "command_norm",
+        "surface",
+        "via",
+        "match",
+        "cap",
+        "shown",
+        "has_fix_text",
+        "used",
+        "outcome",
+        "tries",
+        "wall_s",
+        "client",
+        "client_ver",
+        "model",
+        "cwd",
+    )
+
+    def usage_append(self, row: dict) -> None:
+        from .usage import _PRUNE_EVERY, MAX_ROWS, RETENTION_DAYS
+
+        cols = self._USAGE_COLS
+        with self._conn() as con:
+            cur = con.execute(
+                f"INSERT INTO usage_log({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})",
+                tuple(row.get(c) for c in cols),
+            )
+            if (cur.lastrowid or 0) % _PRUNE_EVERY == 0:
+                cutoff = (datetime.now(UTC) - timedelta(days=RETENTION_DAYS)).isoformat(timespec="seconds")
+                con.execute("DELETE FROM usage_log WHERE ts < ?", (cutoff,))
+                con.execute("DELETE FROM usage_log WHERE id <= (SELECT MAX(id) FROM usage_log) - ?", (MAX_ROWS,))
+
+    def usage_rows(self, *, since: str = "", event: str = "") -> list[dict]:
+        q = "SELECT * FROM usage_log WHERE ts >= ?"
+        args: list = [since or ""]
+        if event:
+            q += " AND event = ?"
+            args.append(event)
+        q += " ORDER BY id"
+        with self._conn() as con:
+            return [dict(r) for r in con.execute(q, args).fetchall()]
+
+    def loop_rows(self) -> list[dict]:
+        with self._conn() as con:
+            rows = con.execute("SELECT * FROM loop_entries").fetchall()
+        return [self._loop_row(r) for r in rows]
 
     def events(self, limit: int = 100, actor: str | None = None) -> list[dict]:
         q = "SELECT claim_id, kind, actor, ts, detail FROM events"
