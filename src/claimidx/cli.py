@@ -602,7 +602,8 @@ def cmd_publish(ns: argparse.Namespace) -> int:
         if _kept_locally(dest):
             from .impact import KEPT_LINE
 
-            print(KEPT_LINE, file=sys.stderr)  # last line, once
+            # `publish` stdout is the claim itself (dense encoding or bare id) and is parsed: stay on stderr.
+            _print_kept_last(KEPT_LINE, machine=True)
     return 0
 
 
@@ -1034,8 +1035,25 @@ def cmd_claim(ns: argparse.Namespace) -> int:
             if _kept_locally(destination) and not path_b.get("scratch"):
                 from .impact import KEPT_LINE
 
-                print(KEPT_LINE, file=sys.stderr)  # last line, once
+                _print_kept_last(KEPT_LINE)
     return 0 if out.get("ok") else 2
+
+
+def _print_kept_last(line: str, *, machine: bool = False) -> None:
+    """The Kept line, once, as the last line: on stdout after every stderr line is flushed.
+
+    Windows PowerShell 5.1 wraps a native command's stderr in ErrorRecords and can reorder them against
+    stdout under `2>&1`; a stderr Kept line could land before the destination lines. Stdout, written after
+    stderr is flushed, ends the merged output on it. `publish` prints the claim itself on stdout (the dense
+    encoding or the bare id, which callers parse), so there (`machine=True`) the line stays the last stderr
+    line as before.
+    """
+    if machine:
+        print(line, file=sys.stderr)
+        return
+    sys.stderr.flush()
+    print(line)
+    sys.stdout.flush()
 
 
 def _stamp_counts(store, out: dict) -> None:

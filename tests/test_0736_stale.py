@@ -144,9 +144,11 @@ def test_lockfile_in_the_git_root_above_the_cwd(tmp_path):
     _fresh(_recall(st, sub))
     (repo / "uv.lock").write_text("root changed\n")
     res = _recall(st, sub)
-    assert res["stale_files"] == ["../../uv.lock"]
+    # 0.7.37: shown relative to the repo root; the stamp keys stay as stored.
+    assert res["stale_files"] == ["uv.lock"]
     (sub / "package-lock.json").write_text('{"a": 1}\n')
-    assert sorted(_recall(st, sub)["stale_files"]) == ["../../uv.lock", "package-lock.json"]
+    assert sorted(_recall(st, sub)["stale_files"]) == ["pkg/app/package-lock.json", "uv.lock"]
+    assert sorted(st.get_draft(localfix._rid(FP))["lock"]) == ["../../uv.lock", "package-lock.json"]
 
 
 def test_nothing_deeper_is_walked(tmp_path):
