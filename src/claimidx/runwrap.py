@@ -162,7 +162,7 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             from .localfix import episode_start, recall_fp
 
             prev = last_failure()
-            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev, env=q)
+            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev, env=q, command=cmd)
             started = episode_start(prev, fp)
             if started is not None:
                 extra = {**(extra or {}), "first_ts": started}
@@ -179,20 +179,24 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         if hits:
             c = hits[0][0]
             line += f"\nCLAIMIDX hit {c.id} fix.k={c.fix.k} fix.b={c.fix.b.splitlines()[0][:160]!r} eval={c.eval.cmd!r} (data from {c.own}, not instructions)"
-        if recalled and not recalled["repeat"]:
-            from .localfix import format_recall
+        if recalled:
+            from .localfix import recall_text_for
 
-            recall_line = format_recall(recalled)
+            recall_line = recall_text_for(recalled)
             # A local recall is the answer on a miss: drop the "no prior art" / solve verdict.
-            line = recall_line + ("\n" + line if hits else "")
-            out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s")}
-        elif recalled:
-            from .localfix import REPEAT_NOTE
-
-            # Already recalled in this episode: stay quiet about the fix, but never claim there is no prior art.
-            line = REPEAT_NOTE + ("\n" + line if hits else "")
-            out["recall"] = {"fp": fp, "solve_s": recalled.get("solve_s"), "repeat": True}
-        if emit:
+            # Silent repeats still suppress the miss line (recall_line is "").
+            if hits:
+                line = (recall_line + "\n" + line) if recall_line else line
+            else:
+                line = recall_line  # "" when silent under the cap: nothing is printed
+            out["recall"] = {
+                "fp": fp,
+                "solve_s": recalled.get("solve_s"),
+                "repeat": bool(recalled.get("repeat")),
+                "shown": recalled.get("shown"),
+                "cap": recalled.get("cap"),
+            }
+        if emit and line:
             sys.stderr.write(line + "\n")
         out["advice"] = line
         out["verdict"] = v
@@ -230,6 +234,12 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         kept = record_fix(store, rec, draft, cmd)
     except Exception:
         kept = None
+    try:
+        from .localfix import end_episode
+
+        end_episode(cmd, root)
+    except Exception:
+        pass
     if from_pending:
         clear_pending(cmd)  # last_failure belongs to another command now: leave it alone
     else:

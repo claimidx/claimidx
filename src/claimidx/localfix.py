@@ -13,6 +13,7 @@ Usefulness is measured locally in the event log (``local-fix``, ``local-recall``
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import time
@@ -515,11 +516,17 @@ def recall_fp(
     prev: dict[str, Any] | None = None,
     now: float | None = None,
     env: dict[str, Any] | None = None,
+    command: str = "",
 ) -> dict[str, Any] | None:
     """Hook/run path: the stored fix for this fingerprint (or, in the same repo, the same error text), or None.
 
     `repeat` is true inside an episode already recalled. Hosts should call :func:`recall` instead.
     A weaker error-text match sets ``match="error"`` and ``strength="weak"``.
+
+    With ``command`` (0.7.37), the episode is keyed by fingerprint + normalized command + repo root, kept
+    in a local file, so unrelated commands in between do not start a new one. ``shown`` is the count in
+    this episode and ``cap`` says what to print: ``full`` (1st), ``note`` (2nd: :data:`REPEAT_NOTE`),
+    ``count`` (10th, 25th, 50th, then every 50th: :func:`repeat_count_line`) or ``silent``.
     """
     if not enabled() or not (fp or err):
         return None
@@ -528,7 +535,12 @@ def recall_fp(
         return None
     now = time.time() if now is None else now
     stale = stale_files(data.get("lock"), str(data.get("cwd") or ""))  # only on a hit; a miss never touches the disk
-    again = episode_recalled(prev, fp, now=now)
+    shown = 0
+    if command:
+        shown, first = _episode_bump(fp, command, cwd, now=now)
+        again = None if shown <= 1 else first
+    else:
+        again = episode_recalled(prev, fp, now=now)
     if again is None:
         detail: dict[str, Any] = {"solve_s": int(data.get("solve_s") or 0), "via": via}
         if stale:
@@ -536,10 +548,115 @@ def recall_fp(
         _log(store, "local-recall", str(data.get("fp") or fp), detail)
     strength = "weak" if via == "error" else "exact"
     out = {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+    if shown:
+        out["shown"] = shown
+        out["cap"] = recall_cap(shown)
+    else:
+        out["cap"] = "note" if again is not None else "full"
     if stale:
         out["stale"] = True
         out["stale_files"] = stale
     return out
+
+
+# --- 0.7.37 repeat cap -------------------------------------------------------------------------------------
+_CAP_EPISODE_S = 6 * 3600  # quiet this long and the next failure starts a new episode
+_CAP_MAX_KEYS = 256
+
+
+def recall_cap(shown: int) -> str:
+    """What to print for the `shown`-th recall in one episode: full once, the note once, then counts."""
+    if shown <= 1:
+        return "full"
+    if shown == 2:
+        return "note"
+    if shown in (10, 25, 50) or (shown > 50 and shown % 50 == 0):
+        return "count"
+    return "silent"
+
+
+def repeat_count_line(shown: int) -> str:
+    return f"CLAIMIDX same failure x{shown} this episode; your kept fix is unchanged (`claimidx recall --json`). Local only, never shared."
+
+
+def recall_episodes_path() -> Path:
+    """Local only, next to last_failure.json: shown counts per fingerprint + command + repo."""
+    from .env import last_failure_path
+
+    return last_failure_path().with_name("recall_episodes.json")
+
+
+def _episode_key(fp: str, command: str, cwd: str | None) -> str:
+    from .cmdnorm import norm_command
+
+    try:
+        from .loopkey import canon_path
+
+        root = canon_path(work_root(cwd))  # one spelling per Windows root (case, slashes)
+    except Exception:
+        root = cwd or ""
+    return "\n".join([fp or "", norm_command(command), str(root or "")])
+
+
+def _read_episodes() -> dict[str, Any]:
+    try:
+        data = json.loads(recall_episodes_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_episodes(data: dict[str, Any]) -> None:
+    from .perms import write_private
+
+    if len(data) > _CAP_MAX_KEYS:
+        data = dict(sorted(data.items(), key=lambda kv: float((kv[1] or {}).get("last") or 0))[-_CAP_MAX_KEYS:])
+    write_private(recall_episodes_path(), json.dumps(data) + "\n")
+
+
+def _episode_bump(fp: str, command: str, cwd: str | None, *, now: float) -> tuple[int, float]:
+    """Count this recall in its episode. Returns (shown, first shown ts). Fail-open: (1, now)."""
+    key = _episode_key(fp, command, cwd)
+    try:
+        data = _read_episodes()
+        cur = data.get(key) if isinstance(data.get(key), dict) else None
+        if not cur or now - float(cur.get("last") or 0) > _CAP_EPISODE_S:
+            cur = {"n": 0, "first": now}
+        cur["n"] = int(cur.get("n") or 0) + 1
+        cur["last"] = now
+        data[key] = cur
+        _write_episodes(data)
+        return int(cur["n"]), float(cur.get("first") or now)
+    except (OSError, ValueError, TypeError):
+        return 1, now
+
+
+def end_episode(command: str, cwd: str | None = None) -> None:
+    """The command passed: its recall episodes end (every fingerprint). Fail-open."""
+    from .cmdnorm import norm_command
+
+    want = norm_command(command)
+    if not want:
+        return
+    try:
+        data = _read_episodes()
+        keep = {k: v for k, v in data.items() if k.split("\n")[1:2] != [want]}
+        if len(keep) != len(data):
+            _write_episodes(keep)
+    except (OSError, ValueError, TypeError, IndexError):
+        pass
+
+
+def recall_text_for(recalled: dict[str, Any]) -> str:
+    """The hook/run line for a recall under the cap ("" when silent)."""
+    cap = recalled.get("cap") or ("note" if recalled.get("repeat") else "full")
+    if cap == "full":
+        return format_recall(recalled)
+    if cap == "note":
+        return REPEAT_NOTE
+    if cap == "count":
+        return repeat_count_line(int(recalled.get("shown") or 0))
+    return ""
 
 
 REPEAT_NOTE = "CLAIMIDX same failure again; your kept fix was shown above (`claimidx recall --json` for it again). Local only, never shared."
