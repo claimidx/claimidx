@@ -177,6 +177,8 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             from .usage import match_label
 
             extra = {**(extra or {}), "recalled_ts": recalled["recalled_ts"], "recall_match": match_label(str(recalled.get("match") or ""))}
+            if recalled.get("fp"):
+                extra["recalled_fp"] = str(recalled["fp"])  # 0.7.37 rc2: credit the record an alias recall showed
         remember_failure(err, command=cmd, cwd=root, eco=guess["eco"], rt=guess["rt"], event="run", fp=fp, extra=extra)
         entry = apply_failure(store, command=cmd, rc=rc, output=output, cwd=root, fp=fp)
         _emit_loop(out, entry, emit=emit)

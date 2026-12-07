@@ -534,7 +534,7 @@ def format_commons_review(claim: Claim, replay: dict | None = None) -> str:
     deps = ", ".join(r["dep"]) if r["dep"] else "(none)"
     if r["commons"] == "disabled":
         return (
-            "# commons review — commons disabled (CLAIMIDX_COMMONS=0 or config commons: false): nothing will be sent to the commons\n"
+            "# commons review - commons disabled (CLAIMIDX_COMMONS=0 or config commons: false): nothing will be sent to the commons\n"
             f"#   id={r['id']} stays local/private; unset CLAIMIDX_COMMONS (or set it to 1) and run `claimidx share {r['id']} --yes` to share it"
         )
     from .impact import weak_share_reasons
@@ -567,7 +567,7 @@ def format_commons_review(claim: Claim, replay: dict | None = None) -> str:
             payload_lines.extend("#   " + line for line in cblob.splitlines())
     extra = ("\n" + "\n".join(payload_lines) + "\n") if payload_lines else ""
     return redact(
-        f"# commons review — destination=commons\n"
+        f"# commons review - destination=commons\n"
         f"{warn}"
         f"#   id={r['id']} eco={r['eco'] or '-'} rt={r['rt'] or '-'}\n"
         f"#   err={r['err'] or '-'}\n"
@@ -664,7 +664,7 @@ def commons_travels(claim: Claim) -> tuple[bool, str]:
     if not eval_is_proof(public_eval(claim.eval.cmd)):
         return (
             False,
-            'the public projection has no replayable eval (a tree-specific recipe); the claim stays local and in any private home. Use a portable eval — see "What travels to the commons" in AGENTS.md — and check with claimidx share-preview <id> first',
+            'the public projection has no replayable eval (a tree-specific recipe); the claim stays local and in any private home. Use a portable eval - see "What travels to the commons" in AGENTS.md - and check with claimidx share-preview <id> first',
         )
     return True, ""
 

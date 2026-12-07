@@ -70,7 +70,7 @@ def receipt_kind(payload: dict[str, Any]) -> str | None:
     return None
 
 
-UPGRADE_HINT = "field-set versions only bump on purpose; older clients skip newer rows — upgrade claimidx to read them"
+UPGRADE_HINT = "field-set versions only bump on purpose; older clients skip newer rows - upgrade claimidx to read them"
 
 
 def unknown_fieldset_reason(ver: int, *, kind: str | None = None) -> str:

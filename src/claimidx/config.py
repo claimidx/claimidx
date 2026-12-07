@@ -118,6 +118,7 @@ def read_install_identity() -> dict[str, Any]:
         "ident_agent": ident_agent,
         "ident_did": ident_did,
         "ident_exists": ident_exists,
+        "config_exists": config_path().exists(),
         "owner": owner,
         "agent": agent,
         "warnings": warnings,
@@ -174,6 +175,18 @@ def resolve_init_names(
     if existing["has_config_name"] or existing["has_ident_name"] or existing["ident_did"] or existing["ident_exists"]:
         agent = prev_agent
         own = prev_owner or (did_for_agent(agent) if agent else "")
+        if (
+            existing["ident_did"]
+            and own == existing["ident_did"]
+            and not agent
+            and not existing["has_config_name"]
+            and not existing["has_ident_name"]
+            and not config_path().exists()
+        ):
+            # 0.7.37 rc2: a key-only identity.json (no config): init uses the same name auto-mint re-adopts
+            # (agent-<sha256(did:key)[:6]>), so init and whoami agree. An existing DID in config is never renamed.
+            agent = default_agent_name(str(existing["ident_did"]))
+            own = did_for_agent(agent)
         source = "config" if existing["has_config_name"] else "identity"
         return {
             "owner": own,

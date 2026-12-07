@@ -830,7 +830,7 @@ def test_api_version_matches_package(tmp_path):
     from claimidx import __version__
     from claimidx.api import create_app
 
-    # 0.7.37 (I): Store() with no path is ~/.claimidx/index.sqlite; on a CI runner (no ~/.claimidx yet) this
+    # 0.7.37 rc2: Store() with no path is ~/.claimidx/index.sqlite; on a CI runner (no ~/.claimidx yet) this
     # created an empty real index and tripped the conftest real-index guard. Use the isolated tmp dir.
     assert create_app(str(tmp_path / "index.sqlite")).version == __version__
 

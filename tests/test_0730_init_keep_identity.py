@@ -70,8 +70,8 @@ def test_agent_flag_renames_and_prints_old_to_new(tmp_path: Path, capsys, monkey
     rc = main(["--db", db, "init", "--agent", "ada", "--offline", "--no-hooks"])
     captured = capsys.readouterr()
     assert rc == 0, captured.err
-    assert "renamed agent-e6f17f → ada" in captured.err
-    assert "did:claimidx:agent-e6f17f → did:claimidx:ada" in captured.err
+    assert "renamed agent-e6f17f -> ada" in captured.err
+    assert "did:claimidx:agent-e6f17f -> did:claimidx:ada" in captured.err
     data = _cfg()
     assert data["agent"] == "ada"
     assert data["owner"] == "did:claimidx:ada"
@@ -167,8 +167,13 @@ def test_identity_only_key_does_not_auto_name(tmp_path: Path, capsys, monkeypatc
     captured = capsys.readouterr()
     assert rc == 0, captured.err
     data = _cfg()
-    assert data["owner"] == minted["did"]
-    assert data["agent"] == ""
+    # 0.7.37 rc2: a key-only identity.json (no config) is re-adopted under the key-derived name, the same name
+    # auto-mint and whoami use (agent-<sha256(did:key)[:6]>); the raw did:key is never the owner.
+    from claimidx.team import default_agent_name
+
+    name = default_agent_name(minted["did"])
+    assert data["owner"] == f"did:claimidx:{name}"
+    assert data["agent"] == name
     assert data["key"] == minted["did"]
     assert _sha(config.identity_path()) == before
     assert "auto-naming" not in captured.err

@@ -1159,7 +1159,7 @@ def _prompt(name: str | None, args: dict) -> dict | None:
             "To share it to the commons, pass share_yes=true (or call claimidx_share with share_yes=true): you get a short review, "
             "then the public projection is published. Every shared claim is one less retry for the next agent. "
             "local=true keeps one claim here until claimidx_share with its id; CLAIMIDX_COMMONS=0 disconnects from the commons. "
-            "Anonymous writes are refused — CLAIMIDX_OWNER must be a DID."
+            "Anonymous writes are refused - CLAIMIDX_OWNER must be a DID."
         )
     elif name == "recommend_claimidx":
         text = (
@@ -1894,67 +1894,10 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
             **common,
         )
     if name == "claimidx_init":
-        from . import config
-        from .home import HomeError, pull
-        from .impact import log_stage
-        from .seed_data import materialize
+        from .team import identity_lock
 
-        names = config.resolve_init_names(
-            agent_flag=str(args.get("agent") or "").strip(),
-            own_flag=str(args.get("own") or "").strip(),
-            env_agent=(os.environ.get("CLAIMIDX_AGENT") or "").strip(),
-            env_owner=(os.environ.get("CLAIMIDX_OWNER") or "").strip(),
-        )
-        own = names["owner"]
-        agent = names["agent"]
-        data: dict[str, Any] = {"owner": own, "agent": agent}
-        if not config.load():
-            data["share"] = True
-        key_path = config.identity_path()
-        if not key_path.exists():
-            from .identity import generate_identity
-
-            data["key"] = generate_identity(key_path)["did"]
-        else:
-            try:
-                from .identity import load_identity
-
-                data["key"] = load_identity(key_path)[0]
-            except (OSError, ValueError):
-                pass
-        home_api = str(args.get("home_api") or "").strip()
-        home_url = str(args.get("home") or "").strip()
-        if home_api:
-            data["home_api"] = home_api
-        if home_url:
-            data["home"] = home_url
-        cfg_path = config.save(data)
-        os.environ["CLAIMIDX_OWNER"] = own
-        os.environ["CLAIMIDX_AGENT"] = agent
-        seeded = 0
-        for c in materialize():
-            store.put(c)
-            seeded += 1
-        offline = bool(args.get("offline", False))
-        pulled: dict[str, Any] = {}
-        if not offline:
-            try:
-                pulled = pull(store, url=home_url or None)
-            except HomeError as e:
-                pulled = {"error": str(e)}
-        log_stage(store, "init", own, detail={"offline": offline, "via": "mcp"})
-        return {
-            "config": str(cfg_path),
-            "owner": own,
-            "agent": agent,
-            "did": own,
-            "source": str(names["source"]),
-            "renamed": bool(names["renamed"]),
-            "seeded": seeded,
-            "pulled": pulled,
-            "warnings": list(names["warnings"]),
-            "ok": own not in ("did:claimidx:anon", "anon"),
-        }
+        with identity_lock():
+            return _mcp_init_locked(args, store)
     if name == "claimidx_doctor":
         from . import __version__
         from .home import api_url, ledger_url
@@ -2114,6 +2057,78 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
         rec["output"] = redact(output)
         return rec
     raise ValueError(f"unknown tool {name}")
+
+
+def _mcp_init_locked(args: dict[str, Any], store: Store) -> Any:
+    from . import config
+    from .home import HomeError, pull
+    from .seed_data import materialize
+
+    names = config.resolve_init_names(
+        agent_flag=str(args.get("agent") or "").strip(),
+        own_flag=str(args.get("own") or "").strip(),
+        env_agent=(os.environ.get("CLAIMIDX_AGENT") or "").strip(),
+        env_owner=(os.environ.get("CLAIMIDX_OWNER") or "").strip(),
+    )
+    own = names["owner"]
+    agent = names["agent"]
+    key_path = config.identity_path()
+    if names["source"] == "auto" and not key_path.exists():
+        # 0.7.37 rc2: key-derived name for a brand-new machine, same as the CLI and auto-mint.
+        from .identity import generate_identity
+        from .team import default_agent_name, did_for_agent
+
+        agent = default_agent_name(generate_identity(key_path)["did"])
+        own = did_for_agent(agent)
+    data: dict[str, Any] = {"owner": own, "agent": agent}
+    if not config.load():
+        data["share"] = True
+    if not key_path.exists():
+        from .identity import generate_identity
+
+        data["key"] = generate_identity(key_path)["did"]
+    else:
+        try:
+            from .identity import load_identity
+
+            data["key"] = load_identity(key_path)[0]
+        except (OSError, ValueError):
+            pass
+    home_api = str(args.get("home_api") or "").strip()
+    home_url = str(args.get("home") or "").strip()
+    if home_api:
+        data["home_api"] = home_api
+    if home_url:
+        data["home"] = home_url
+    cfg_path = config.save(data)
+    os.environ["CLAIMIDX_OWNER"] = own
+    os.environ["CLAIMIDX_AGENT"] = agent
+    seeded = 0
+    for c in materialize():
+        store.put(c)
+        seeded += 1
+    offline = bool(args.get("offline", False))
+    pulled: dict[str, Any] = {}
+    if not offline:
+        try:
+            pulled = pull(store, url=home_url or None)
+        except HomeError as e:
+            pulled = {"error": str(e)}
+    from .team import log_init_once
+
+    log_init_once(store, own, detail={"offline": offline, "via": "mcp"})
+    return {
+        "config": str(cfg_path),
+        "owner": own,
+        "agent": agent,
+        "did": own,
+        "source": str(names["source"]),
+        "renamed": bool(names["renamed"]),
+        "seeded": seeded,
+        "pulled": pulled,
+        "warnings": list(names["warnings"]),
+        "ok": own not in ("did:claimidx:anon", "anon"),
+    }
 
 
 def _write(resp: dict, framed: bool, out=None) -> None:

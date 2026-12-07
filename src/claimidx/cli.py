@@ -101,7 +101,7 @@ def _dumps(claim: Claim, fmt: str) -> str:
 
 def encode_miss(out: dict) -> str:
     v = out.get("verdict") or {}
-    head = f"# verdict {v['action']} — {v['why']}; next: {v['next']}\n" if v else ""
+    head = f"# verdict {v['action']} - {v['why']}; next: {v['next']}\n" if v else ""
     lines = [f"{head}CLAIMIDX 1\nhit 0\nfp {out['fp']}\ncls {out['cls']}\nerr {out['err']}\nn 0"]
     near = out.get("near") or []
     ends = out.get("dead_ends") or []
@@ -266,6 +266,9 @@ def _episode_extra(prev: dict | None, fp: str, recalled: dict | None) -> dict[st
         from .usage import match_label
 
         extra["recall_match"] = match_label(str(recalled.get("match") or ""))
+        if recalled.get("fp"):
+            # 0.7.37 rc2: an alias recall showed a fix stored under another fp; the later pass must credit that record.
+            extra["recalled_fp"] = str(recalled["fp"])
     return extra or None
 
 
@@ -1052,21 +1055,26 @@ def cmd_claim(ns: argparse.Namespace) -> int:
             if room.get("recorded"):
                 tail += " (proven in a clean clone)"
             print(f"{out['id']} {out.get('fp', '')[:16]}{tail}")
-            sys.stdout.flush()  # piped 2>&1: the id line must precede the stderr lines, so the output ends on the Kept line
-            for w in out.get("warn") or []:
-                print(f"warn {w}", file=sys.stderr)
+            sys.stdout.flush()  # piped 2>&1: the id line must precede the status lines, so the output ends on the Kept line
             destination = _destination_line(out.get("share") or {}, out["id"])
-            print(destination, file=sys.stderr)
-            if (out.get("commons") or {}).get("status") == "disabled":
-                print(f"# commons disabled: {out['commons']['reason']}", file=sys.stderr)
-            # status "scratch": _destination_line already said it once.
             path_b = out.get("path_b") or {}
+            kept = _kept_locally(destination) and not path_b.get("scratch")
+            # 0.7.37 rc2: PowerShell reads a child's stdout and stderr pipes separately, so any stderr line can land
+            # after the Kept line. When the Kept line will print, every status line goes to stdout before it and
+            # nothing is written to stderr after it.
+            status = sys.stdout if kept else sys.stderr
+            for w in out.get("warn") or []:
+                print(f"warn {w}", file=status)
+            print(destination, file=status)
+            if (out.get("commons") or {}).get("status") == "disabled":
+                print(f"# commons disabled: {out['commons']['reason']}", file=status)
+            # status "scratch": _destination_line already said it once.
             line = _path_b_line(path_b, drop_kept_next=True)
             if line:
-                print(line, file=sys.stderr)
+                print(line, file=status)
             if rp.get("suggest", {}).get("eval"):
-                print(f"suggest eval: {rp['suggest']['eval']}", file=sys.stderr)
-            if _kept_locally(destination) and not path_b.get("scratch"):
+                print(f"suggest eval: {rp['suggest']['eval']}", file=status)
+            if kept:
                 from .impact import KEPT_LINE
 
                 _print_kept_last(KEPT_LINE)
@@ -1114,8 +1122,8 @@ def _path_b_line(path_b: dict, *, drop_kept_next: bool = False) -> str:
     why = raw.replace(KEPT_LINE, "").strip()
     nxt = path_b.get("next") or ""
     if not nxt or (drop_kept_next and had_kept):
-        return f"# path_b countable={flag} — {why}"
-    return f"# path_b countable={flag} — {why}; next: {nxt}"
+        return f"# path_b countable={flag} - {why}"
+    return f"# path_b countable={flag} - {why}; next: {nxt}"
 
 
 def _kept_locally(destination: str) -> bool:
@@ -1977,6 +1985,13 @@ def cmd_sync(ns: argparse.Namespace) -> int:
 
 
 def cmd_init(ns: argparse.Namespace) -> int:
+    from .team import identity_lock
+
+    with identity_lock():
+        return _cmd_init_locked(ns)
+
+
+def _cmd_init_locked(ns: argparse.Namespace) -> int:
     from . import config
     from .home import HomeError, pull
     from .seed_data import materialize
@@ -1989,6 +2004,15 @@ def cmd_init(ns: argparse.Namespace) -> int:
     )
     own = names["owner"]
     agent = names["agent"]
+    key_path = config.identity_path()
+    if names["source"] == "auto" and not key_path.exists():
+        # 0.7.37 rc2: name a brand-new machine from its key (agent-<sha256(did:key)[:6]>), as auto-mint does, so a
+        # later `init` with identity.json but no config re-adopts the same name.
+        from .identity import generate_identity
+        from .team import default_agent_name, did_for_agent
+
+        agent = default_agent_name(generate_identity(key_path)["did"])
+        own = did_for_agent(agent)
     for line in names["warnings"]:
         print(line, file=sys.stderr)
     if names["source"] == "auto":
@@ -2002,7 +2026,7 @@ def cmd_init(ns: argparse.Namespace) -> int:
         old_agent = names["previous_agent"] or "-"
         old_own = names["previous_owner"] or "-"
         print(
-            f"# renamed {old_agent} → {agent or '-'} ({old_own} → {own})",
+            f"# renamed {old_agent} -> {agent or '-'} ({old_own} -> {own})",
             file=sys.stderr,
         )
     # Re-init keeps existing keys (including share). First install defaults share on.
@@ -2047,8 +2071,9 @@ def cmd_init(ns: argparse.Namespace) -> int:
         harness = install_harness(own=own, agent=agent)
         hook = (harness or {}).get("claude")
     from .impact import harness_surfaces, log_stage
+    from .team import log_init_once
 
-    log_stage(store, "init", own, detail={"offline": bool(getattr(ns, "offline", False))})
+    log_init_once(store, own, detail={"offline": bool(getattr(ns, "offline", False))})
     surfaces = harness_surfaces(harness)
     if surfaces:
         log_stage(store, "install", own, detail={"surfaces": surfaces})
@@ -2217,7 +2242,11 @@ def cmd_doctor(ns: argparse.Namespace) -> int:
     add_setup("config", config.config_path().exists(), str(config.config_path()))
     add_setup("identity", me["did"] not in ("did:claimidx:anon", "anon"), me["did"])
     add("roster", True, f"{me.get('agent')} listed={bool(me.get('listed'))} (optional)")
-    add("db", store.path.exists(), str(store.path))
+    if getattr(store, "_mem_keeper", None) is not None:
+        # 0.7.37 rc2: a read-only doctor in a fresh HOME reads an empty in-memory index and creates no file.
+        add_setup("db", False, f"{store.path} (not created)")
+    else:
+        add("db", store.path.exists(), str(store.path))
     stats = store.stats()
     add_setup("claims", stats.get("n", 0) > 0, json.dumps(stats))
     cwd = (getattr(ns, "cwd", None) or "").strip()
@@ -2611,7 +2640,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = argparse.ArgumentParser(
         prog="claimidx",
-        description="ClaimIDX — prior art for agents. Ask before you burn tokens.",
+        description="ClaimIDX - prior art for agents. Ask before you burn tokens.",
         epilog=(
             "Core loop:\n"
             "  init            configure DID, seed local index, pull commons\n"
@@ -3005,7 +3034,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp.set_defaults(func=cmd_impact)
     fn = sub.add_parser(
         "funnel",
-        help="lifecycle scoreboard from the local event log (no serve): countable DIDs + install→…→share drop-off",
+        help="lifecycle scoreboard from the local event log (no serve): countable DIDs + install->...->share drop-off",
     )
     fn.add_argument("--days", type=int, default=30, help="lookback window (default 30; also recent_published for --commons proxy)")
     fn.add_argument(
@@ -3104,6 +3133,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+READ_ONLY_CMDS = frozenset({"doctor", "whoami", "impact", "ask"})
+
+
+def _report_read_only_no_identity() -> None:
+    try:
+        from .team import READ_ONLY_NO_IDENTITY, no_identity_exists
+
+        if no_identity_exists():
+            print(READ_ONLY_NO_IDENTITY, file=sys.stderr)
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows redirected streams often inherit a legacy code page.  ClaimIDX's
     # CLI and help contain Unicode, so make output deterministic for agents.
@@ -3114,6 +3156,20 @@ def main(argv: list[str] | None = None) -> int:
                 reconfigure(encoding="utf-8", errors="replace")
             except (AttributeError, OSError, ValueError):
                 pass
+    from .team import set_no_mint as _snm
+    from .team import set_read_only as _sro
+
+    # 0.7.37 rc2: per-invocation flags; a library caller (tests) invoking main() must not leak them to later calls.
+    _snm(False)
+    _sro(False)
+    try:
+        return _main(argv)
+    finally:
+        _snm(False)
+        _sro(False)
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw = list(argv) if argv is not None else sys.argv[1:]
     raw = _glue_dashed_opt(raw, "--fix-b")
     ns = build_parser().parse_args(raw)
@@ -3124,6 +3180,14 @@ def main(argv: list[str] | None = None) -> int:
     # and only commands other than the hook sensor may mint (the hook stays read-only anon).
     set_init_db(None if getattr(ns, "scratch", False) else (getattr(ns, "db", None) or None))
     set_no_mint(getattr(ns, "cmd", None) == "hook")
+    # 0.7.37 rc2 (COO (b)): these read-only commands never mint and never create the index in a fresh HOME.
+    from .team import set_read_only
+
+    read_only = getattr(ns, "cmd", None) in READ_ONLY_CMDS
+    set_read_only(read_only)
+    if read_only:
+        set_no_mint(True)
+        _report_read_only_no_identity()
 
     for _field in ("err", "note"):
         if isinstance(getattr(ns, _field, None), str):

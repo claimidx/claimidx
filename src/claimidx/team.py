@@ -102,6 +102,102 @@ def allow_mint():
         _NO_MINT = prev
 
 
+# 0.7.37 rc2 (COO (b)): read-only CLI commands (doctor, doctor --json, whoami, impact, ask) never mint and never
+# create the index. They report exactly this line on stderr when the machine has no identity yet.
+READ_ONLY_NO_IDENTITY = "no identity yet; run claimidx init"
+_READ_ONLY = False
+
+
+def set_read_only(on: bool = True) -> None:
+    global _READ_ONLY
+    _READ_ONLY = bool(on)
+
+
+def read_only_no_hint() -> bool:
+    """True while a read-only command that prints its own one-line report runs."""
+    return _READ_ONLY
+
+
+def no_identity_exists() -> bool:
+    """No --own/env/config owner and no identity.json or config.json beside it."""
+    if (os.environ.get("CLAIMIDX_OWNER") or "").strip() or (os.environ.get("CLAIMIDX_AGENT") or "").strip():
+        return False
+    from . import config
+
+    if config.load():
+        return False
+    return not (config.config_path().parent / "identity.json").exists()
+
+
+@contextlib.contextmanager
+def identity_lock(timeout: float = 30.0):
+    """Cross-platform exclusive lock around the first identity mint (0.7.37 rc2, COO (a)).
+
+    Uses an OS lock on a sibling file `identity.lock` (fcntl.flock on POSIX, msvcrt.locking on Windows), so
+    the lock is released by the OS if the holder dies. Best effort: if the lock file cannot be opened, the
+    body still runs (generate_identity refuses to overwrite an existing key).
+    """
+    import time
+
+    from . import config
+
+    fh = None
+    locked = False
+    try:
+        from .perms import private_dir
+
+        d = private_dir(config.config_path().parent)  # 0700 when this call creates it
+        fh = open(d / "identity.lock", "a+b")
+        try:
+            os.chmod(d / "identity.lock", 0o600)
+        except OSError:
+            pass
+        # Windows msvcrt.locking locks a byte range: make sure byte 0 exists.
+        if fh.seek(0, os.SEEK_END) == 0:
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+    except OSError:
+        fh = None
+    if fh is not None:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]  # Windows-only
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.02)
+    try:
+        yield
+    finally:
+        if fh is not None:
+            try:
+                if locked:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]  # Windows-only
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            fh.close()
+
+
 def set_init_db(path: str | None) -> None:
     global _INIT_DB
     _INIT_DB = str(path) if path else None
@@ -142,15 +238,24 @@ def _readopt() -> dict | None:
     return {"owner": own, "agent": agent or agent_slug(own.split(":")[-1]), "key": did}
 
 
+def log_init_once(st, own: str, detail: dict | None = None) -> bool:
+    """Log an `init` event for `own` unless this store already has one for the same actor (0.7.37 rc2).
+
+    Repeated `claimidx init` re-adopts the identity and must not add a second init event.
+    """
+    from .impact import log_stage
+
+    if any(str(e.get("kind") or "") == "init" for e in st.events(limit=100_000, actor=own)):
+        return False
+    log_stage(st, "init", own, detail=detail)
+    return True
+
+
 def _log_init_once(own: str) -> None:
     try:
-        from .impact import log_stage
         from .store import Store
 
-        st = Store(init_store_path())
-        if any(str(e.get("kind") or "") == "init" for e in st.events(limit=100_000, actor=own)):
-            return  # the same actor's init is already counted on this store
-        log_stage(st, "init", own, detail={"auto": True})
+        log_init_once(Store(init_store_path()), own, detail={"auto": True})
     except Exception:
         pass
 
@@ -164,9 +269,17 @@ def auto_identity(*, quiet: bool = False) -> dict | None:
     processes never mint: they stay read-only anon and print a one-line hint.
     Returns the saved record, or None when disabled or when saving is impossible.
     """
-    global _NO_MINT_HINTED
     if (os.environ.get("CLAIMIDX_AUTO_IDENTITY") or "1").strip() in {"0", "false", "no"}:
         return None
+    if not _NO_MINT and _readopt() is None:
+        # First mint on this machine: serialize concurrent first commands (0.7.37 rc2).
+        with identity_lock():
+            return _auto_identity_locked(quiet=quiet)
+    return _auto_identity_locked(quiet=quiet)
+
+
+def _auto_identity_locked(*, quiet: bool = False) -> dict | None:
+    global _NO_MINT_HINTED
     try:
         from . import config
 
@@ -182,7 +295,7 @@ def auto_identity(*, quiet: bool = False) -> dict | None:
             os.environ["CLAIMIDX_AGENT"] = adopted["agent"]
             return data
         if _NO_MINT:
-            if not _NO_MINT_HINTED and not quiet:
+            if not _NO_MINT_HINTED and not quiet and not _READ_ONLY:
                 import sys
 
                 print(NO_IDENTITY_HINT, file=sys.stderr)
@@ -212,7 +325,7 @@ def auto_identity(*, quiet: bool = False) -> dict | None:
             )
         else:
             print(
-                f"claimidx: identity created {own} — this is a bare auto-minted agent-<hex> name; "
+                f"claimidx: identity created {own} - this is a bare auto-minted agent-<hex> name; "
                 "claimidx init --agent <name> to choose one before you share to the commons",
                 file=sys.stderr,
             )

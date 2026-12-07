@@ -264,7 +264,8 @@ def test_success_output_names_the_destination(tmp_path: Path, commons, capsys, m
     assert main(["--db", db, "claim", "--yes", "--no-diff", "--no-clean-room", "--local", "--fix", "pip install csv"]) == 0
     cap = capsys.readouterr()
     err = cap.err
-    assert "kept on this machine" in err and "--yes" not in err.splitlines()[-1]
+    assert err == ""  # 0.7.37 rc2: nothing on stderr when the Kept line prints
+    assert "kept on this machine" in cap.out and "--yes" not in cap.out.splitlines()[-1]
     # 0.7.37: the Kept line is the last stdout line (after stderr is flushed), never on stderr.
     assert cap.out.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
     assert "Kept locally" not in err

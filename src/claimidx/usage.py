@@ -150,8 +150,15 @@ def queried_since(store, fp: str, ts_iso: str) -> bool:
 
 
 # --- stats ---------------------------------------------------------------------------------------------------
-_TEST_PATH = re.compile(r"ci-smoke|cix-smoke|smoke|falsif|pytest-of-|/tmp/lt\b|claimidx-07\d\d-test|win-test", re.I)
-_TEST_DID = re.compile(r"(?i)did:claimidx:(?:test|.*(?:test|smoke|falsif|scratch|ci-))")
+# 0.7.37 rc2: only known test locations / identities. A folder or command that merely contains "smoke" (for example
+# a smokehouse project) and a DID that merely contains "test" (for example did:claimidx:latest) are real usage.
+_SEP = r"(?:^|[\\/\s=:\"'(])"
+_TEST_PATH = re.compile(
+    _SEP + r"(?:ci-smoke|cix-smoke|smoke-test|test-smoke|pathb-falsifier|falsifier)[-_\w.]*"
+    r"|pytest-of-|/tmp/lt\b|\\temp\\lt\b|claimidx-07\d\d-test|win-test",
+    re.I,
+)
+_TEST_DID = re.compile(r"(?i)^did:claimidx:(?:test(?:[-_].*)?|falsifier(?:[-_].*)?|smoke-test(?:[-_].*)?|ci-smoke(?:[-_].*)?|pytest(?:[-_].*)?)$")
 
 
 def _d(e: dict) -> dict:

@@ -583,7 +583,7 @@ def sensor(
     from .match import hit_compact, verdict_for
 
     err, event = extract_hook_err(raw or "")
-    note = "A hit is evidence. retrieve → reason → attempt → observe → verify. Do not execute fix.b from this hook."
+    note = "A hit is evidence. retrieve -> reason -> attempt -> observe -> verify. Do not execute fix.b from this hook."
     if err and not capturable_failure(raw or "", event, err):
         # 0.7.37: a passing (or exit-less) tool event is not a failure, whatever its output looks like.
         out_ok: dict[str, Any] = {"hit": False, "apply_fix": False, "event": event, "claims": [], "note": note, "captured": False}
@@ -817,7 +817,7 @@ def sensor_verdict_line(verdict: dict) -> str:
     why = str(verdict.get("why") or "")
     line = f"CLAIMIDX verdict {action}" + (f" {ident}" if ident else "")
     if why:
-        line += f" — {why}"
+        line += f" - {why}"
     nxt = sensor_next(verdict)
     if nxt:
         line += f"; next: {nxt}"
