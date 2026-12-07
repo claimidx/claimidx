@@ -264,7 +264,7 @@ _PROXY_DEFAULT_EXCLUDE = frozenset(
         "did:claimidx:ci-*",
         # Leaked Path B falsifier (0.7.11 test); prefixes miss bare agent-<hex>.
         "did:claimidx:agent-5765cb",
-        # Joe's Oct 19 2026 desktop reinit (house DID, never a commons stranger).
+        # Oct 19 2026 desktop reinit (house DID, never a commons stranger).
         "did:claimidx:agent-e6f17f",
         # Implementation's Sep 25 2026 falsifier runs (0.7.10 and 0.7.11 online-only); bare agent-<hex> leaks.
         "did:claimidx:agent-1efe8e",
