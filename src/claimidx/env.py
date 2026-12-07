@@ -514,6 +514,81 @@ def remember_failure(
         write_private(last_failure_path(), json.dumps(rec) + "\n")
     except OSError:
         pass
+    _note_pending(rec)
+    return rec
+
+
+_PENDING_MAX = 32
+_PENDING_AGE_S = 6 * 3600
+
+
+def pending_failures_path() -> Path:
+    """Local only: failures still waiting for the same command to pass, keyed by the normalized command."""
+    return last_failure_path().with_name("pending_failures.json")
+
+
+def _read_pending() -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(pending_failures_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def _note_pending(rec: dict[str, Any]) -> None:
+    """Keep the failure pending under its normalized command, so an unrelated command in between (which
+    replaces last_failure) does not lose it. A `fixed` record (that command passed) drops it. Fail-open."""
+    from .cmdnorm import norm_command
+
+    key = norm_command(str(rec.get("command") or ""))
+    if not key:
+        return
+    try:
+        now = int(time.time())
+        data = {k: v for k, v in _read_pending().items() if now - int(v.get("ts") or 0) <= _PENDING_AGE_S}
+        if rec.get("event") == "fixed" or rec.get("nudged"):
+            data.pop(key, None)
+        elif rec.get("err"):
+            data.pop(key, None)
+            data[key] = rec
+        if len(data) > _PENDING_MAX:
+            data = dict(sorted(data.items(), key=lambda kv: int(kv[1].get("ts") or 0))[-_PENDING_MAX:])
+        from .perms import write_private
+
+        write_private(pending_failures_path(), json.dumps(data) + "\n")
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def clear_pending(command: str) -> None:
+    """Drop the pending failure for this command (it passed). Fail-open."""
+    from .cmdnorm import norm_command
+
+    key = norm_command(command)
+    if not key:
+        return
+    try:
+        data = _read_pending()
+        if data.pop(key, None) is not None:
+            from .perms import write_private
+
+            write_private(pending_failures_path(), json.dumps(data) + "\n")
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def pending_failure(command: str, max_age_s: int = _PENDING_AGE_S) -> dict[str, Any] | None:
+    """The failure still pending for this command (same normalized command), or None."""
+    from .cmdnorm import norm_command
+
+    key = norm_command(command)
+    if not key:
+        return None
+    rec = _read_pending().get(key)
+    if not rec or not rec.get("err") or rec.get("nudged"):
+        return None
+    if max_age_s and int(time.time()) - int(rec.get("ts") or 0) > max_age_s:
+        return None
     return rec
 
 

@@ -241,6 +241,18 @@ def cmd_ask(ns: argparse.Namespace) -> int:
     return _print_ask(q, hits, ns.fmt, store=store, candidates=candidates, cwd=getattr(ns, "cwd", None))
 
 
+def _hook_failure_extra(raw: str, ctx: dict, extra: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Local-only markers that let a later success event tell a new run of the command from this one."""
+    from .hook import hook_call_id, output_digest
+
+    out = dict(extra or {})
+    call = hook_call_id(raw)
+    if call:
+        out["call_id"] = call
+    out["out_digest"] = output_digest(ctx.get("body") or "")
+    return out
+
+
 def _episode_extra(prev: dict | None, fp: str, recalled: dict | None) -> dict[str, Any] | None:
     """Failure-record extras for local fix memory: when the episode began, and when a stored fix was shown."""
     from .localfix import episode_start
@@ -365,7 +377,7 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         rt=q["rt"],
         event=event or "",
         fp=q["fp"],
-        extra=_episode_extra(prev, q["fp"], recalled),
+        extra=_hook_failure_extra(raw, ctx, _episode_extra(prev, q["fp"], recalled)),
     )
     recall_text = ""
     if recalled and not recalled["repeat"]:
