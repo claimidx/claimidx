@@ -263,6 +263,9 @@ def _episode_extra(prev: dict | None, fp: str, recalled: dict | None) -> dict[st
         extra["first_ts"] = start
     if recalled:
         extra["recalled_ts"] = recalled["recalled_ts"]
+        from .usage import match_label
+
+        extra["recall_match"] = match_label(str(recalled.get("match") or ""))
     return extra or None
 
 
@@ -378,6 +381,7 @@ def cmd_hook(ns: argparse.Namespace) -> int:
             prev=prev,
             env=q,
             command=ctx.get("command") or "",
+            surface="hook",
         )
     except Exception:
         recalled = None
@@ -1727,8 +1731,33 @@ def cmd_fp(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _since_days(raw: str | None) -> float:
+    """`7d`, `12h`, `30` (days). Bad input falls back to 7 days."""
+    t = (raw or "").strip().lower()
+    if not t:
+        return 7.0
+    try:
+        if t.endswith("h"):
+            return max(0.0, float(t[:-1]) / 24.0)
+        if t.endswith("d"):
+            return max(0.0, float(t[:-1]))
+        return max(0.0, float(t))
+    except ValueError:
+        return 7.0
+
+
 def cmd_stats(ns: argparse.Namespace) -> int:
-    print(json.dumps(_store(ns).stats()))
+    """0.7.37: per-host usage metrics from the local usage log (never synced) plus the index counts."""
+    from .usage import format_stats
+    from .usage import stats as usage_stats
+
+    store = _store(ns)
+    out = usage_stats(store, since_days=_since_days(getattr(ns, "since", None)))
+    out["index"] = store.stats()
+    if getattr(ns, "fmt", "") == "json":
+        print(json.dumps(out, default=str, indent=2))
+    else:
+        print(format_stats(out))
     return 0
 
 
@@ -2873,7 +2902,8 @@ def build_parser() -> argparse.ArgumentParser:
     fp.add_argument("--rt")
     fp.add_argument("--dep", action=_AppendCsv, default=None)
     fp.set_defaults(func=cmd_fp)
-    st = sub.add_parser("stats", help="counts of claims, statuses, asks, and actors in the local index")
+    st = sub.add_parser("stats", help="this machine's recall usage (local log, never synced) and index counts; --json for scripts")
+    st.add_argument("--since", default="7d", help="window, e.g. 7d or 12h (default 7d)")
     st.set_defaults(func=cmd_stats)
     sd = sub.add_parser("seed", help="load the bundled seed claims, or a JSONL --path, into the local index")
     sd.add_argument("--path")

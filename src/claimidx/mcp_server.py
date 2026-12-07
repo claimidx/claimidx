@@ -1237,6 +1237,9 @@ def handle(msg: dict, store: Store) -> dict:
         from .session import set_server_info_version, version_fields
 
         set_server_info_version(__version__)
+        from .usage import set_mcp_client
+
+        set_mcp_client(params.get("clientInfo"))  # local usage log only; never public
         return _ok(
             mid,
             {
