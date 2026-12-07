@@ -387,6 +387,23 @@ def annotate(query: Claim | dict, claim: Claim, sim: float) -> dict:
         claim_dep=list(claim.dep or []),
     ):
         match = "alias"  # 0.7.37: the same failure spelled with or without quotes (local lookup only)
+    qprev = "" if isinstance(query, Claim) else str(query.get("err_prev") or "")
+    if not exact and match != "alias" and qprev:
+        # 0.7.37 (B): the claim was published from the line 0.7.36 picked for this output.
+        if same_fingerprint(
+            query_err=qprev,
+            query_cls=classify(qprev),
+            query_eco=qeco,
+            query_rt=qrt,
+            query_dep=list(qdep or []),
+            claim_fp=claim.fp,
+            claim_err=claim.err,
+            claim_cls=claim.cls,
+            claim_eco=claim.eco,
+            claim_rt=claim.rt,
+            claim_dep=list(claim.dep or []),
+        ):
+            match = "alias"
     if not exact and match != "alias" and not qdep and claim.dep and not isinstance(query, Claim):
         # The asker did not know the dependency; the claim does. Same error, class, eco and rt
         # under the claim's own dep is the same failure, not a lookalike.
@@ -529,6 +546,21 @@ def similarity(query: Claim | dict, cand: Claim) -> float:
         qdep = query.get("dep") or []
         qrt = query.get("rt") or ""
         qfp = query.get("fp") or fingerprint(err=qerr, cls=qcls, eco=qeco, rt=qrt, dep=qdep)
+    qprev = "" if isinstance(query, Claim) else str(query.get("err_prev") or "")
+    if qprev and same_fingerprint(
+        query_err=qprev,
+        query_cls=classify(qprev),
+        query_eco=qeco,
+        query_rt=qrt,
+        query_dep=list(qdep or []),
+        claim_fp=cand.fp,
+        claim_err=cand.err,
+        claim_cls=cand.cls,
+        claim_eco=cand.eco,
+        claim_rt=cand.rt,
+        claim_dep=list(cand.dep or []),
+    ):
+        return 1.0  # 0.7.37 (B): the claim was published from the 0.7.36 line pick of this output
     if same_fingerprint(
         query_fp=qfp,
         query_err=qerr,

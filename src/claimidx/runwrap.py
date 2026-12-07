@@ -146,6 +146,11 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
         cls = classify(err)
         fp = fingerprint(err=err, cls=cls, eco=guess["eco"], rt=guess["rt"], dep=dep)
         q: dict[str, Any] = {"err": err, "cls": cls, "eco": guess["eco"], "rt": guess["rt"], "dep": dep, "fp": fp}
+        from .hook import legacy_err_line
+
+        prev_err = legacy_err_line(output, err)
+        if prev_err:
+            q["err_prev"] = prev_err  # 0.7.37 (B): lookup alias for fixes kept under the 0.7.36 line pick
         hits, _cands = retrieve(store, q, k=k, kind="hook")
         v = verdict_for(q, hits)
         from .env import interpreter_from_command

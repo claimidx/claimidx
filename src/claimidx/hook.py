@@ -455,18 +455,41 @@ def _tail_lines(body: str, n: int = _TAIL_LINES) -> str:
     return "\n".join(lines[-n:]) if len(lines) > n else body
 
 
-def _first_err_line(body: str) -> str | None:
+# PowerShell 7 parse errors name only the file (`ParserError: /x/gen.ps1:7`); the message is on a later
+# `| ...` line of the caret block. 0.7.37 (B) joins them so two different parse errors do not share one fp.
+_PS_PARSER = re.compile(r"^ParserError:\s")
+_PS_BAR_MSG = re.compile(r"^\s*\|\s+([^\s~^].*)$")
+
+
+def _ps_parser_message(lines: list[str], i: int) -> str:
+    for ln in lines[i + 1 : i + 8]:
+        m = _PS_BAR_MSG.match(ln)
+        if m and not re.match(r"^\d+\s*\|", ln.strip()):
+            return m.group(1).strip()
+    return ""
+
+
+def _first_err_line(body: str, *, legacy: bool = False) -> str | None:
+    """The failure line. ``legacy=True`` is the 0.7.36 pick (whole output, code lines allowed, ParserError
+    alone): used only to look up records kept under the old pick (see :func:`legacy_err_line`)."""
     from .security import redact_credentials
 
-    body = _tail_lines(redact_credentials(body or ""))
+    body = redact_credentials(body or "")
+    if not legacy:
+        body = _tail_lines(body)
     fallback = None
     url_fallback = None
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for idx, line in enumerate(lines):
         s = _PYTEST_E.sub("", line.strip())  # pytest's `E   TypeError: ...` is the same error as the bare traceback line
         if not s or s.lower().startswith("traceback"):
             continue
-        if _NOT_AN_ERROR.search(s):
+        if not legacy and _NOT_AN_ERROR.search(s):
             continue
+        if not legacy and _PS_PARSER.match(s):
+            msg = _ps_parser_message(lines, idx)
+            if msg:
+                return f"{s} {msg}"[:280]
         if _CONN_URL_LINE.search(s):
             if url_fallback is None and _ERR_LINE.search(s):
                 url_fallback = s
@@ -489,6 +512,21 @@ def _first_err_line(body: str) -> str | None:
     if len(cleaned) < 12:
         return None
     return cleaned[:280]
+
+
+def legacy_err_line(body: str, err: str | None = None) -> str:
+    """The 0.7.36 failure line for `body` when it differs from today's pick, else "".
+
+    0.7.37 skips code lines (`raise ...`) and joins PowerShell ParserError messages, so a failure kept
+    under 0.7.36 may carry another line (and fingerprint). Lookups try this line as an alias; nothing is
+    stored, and stored fingerprints never change.
+    """
+    try:
+        cur = err if err is not None else (_first_err_line(body) or "")
+        old = _first_err_line(body, legacy=True) or ""
+    except Exception:
+        return ""
+    return old[:280] if old and old[:280] != (cur or "")[:280] else ""
 
 
 def near_tie(a: float, b: float) -> bool:

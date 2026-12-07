@@ -520,6 +520,21 @@ def _lookup(store, fp: str, err: str = "", cwd: str | None = None, env: dict[str
         data = None
     if data and data.get("kind") == KIND and data.get("fp") == fp:
         return data, "fingerprint"
+    prev_err = str((env or {}).get("err_prev") or "")
+    if prev_err and env is not None:
+        # 0.7.37 (B): the failure line 0.7.36 would have picked (a `raise ...` line, a bare ParserError).
+        # A fix kept under that line keeps its stored fp; this lookup reaches it as an alias.
+        try:
+            from .fingerprint import classify, fingerprint
+
+            old_fp = fingerprint(
+                err=prev_err, cls=classify(prev_err), eco=str(env.get("eco") or ""), rt=str(env.get("rt") or ""), dep=list(env.get("dep") or [])
+            )
+            old = store.get_draft(_rid(old_fp)) if old_fp != fp else None
+        except Exception:
+            old = None
+        if old and old.get("kind") == KIND and old.get("fp") == old_fp:
+            return old, "alias"
     if not err:
         return None, ""
     try:
@@ -868,8 +883,12 @@ def failure_key(error_text: str | None = None, *, command: str = "", output: str
         dep = []
     cls = classify(err)
     fp = fingerprint(err=err, cls=cls, eco=guess.get("eco") or "", rt=guess.get("rt") or "", dep=dep)
+    from .hook import legacy_err_line
+
+    prev = legacy_err_line(body, err)
     return {
         "fp": fp,
+        **({"err_prev": prev} if prev else {}),
         "err": err[:280],
         "cls": cls,
         "eco": guess.get("eco") or "",
