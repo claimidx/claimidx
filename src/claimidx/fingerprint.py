@@ -403,6 +403,66 @@ def same_fingerprint(
     return bool(set(q_fps) & set(c_fps))
 
 
+# --- 0.7.37 quote alias (q1) -------------------------------------------------------------------------------
+# Local matching only. A quoted span becomes `<STR>` in normalize_error while the same words unquoted stay
+# literal, so `Exception calling "Replace" ...` and `Exception calling Replace ...` hash apart. q1 drops the
+# quote characters instead (keeping the words) and is compared at lookup time. It is NEVER stored in a claim,
+# never in `fingerprints()` / `fingerprint_accepted()`, never public, exported or synced: stored and public
+# fingerprints are unchanged.
+_QUOTE_CHARS = re.compile("[\"'`\u2018\u2019\u201c\u201d]")
+
+
+def qnormalize_error(raw: str) -> str:
+    """normalize_error without the `<STR>` step: quote characters are removed and the words kept."""
+    s = redact_credentials(raw or "").strip()
+    s = _URL.sub("<URL>", s)
+    s = _PATH.sub("<PATH>", s)
+    s = _QUOTE_CHARS.sub("", s)
+    s = _HEX.sub("<HEX>", s)
+    kept: list[str] = []
+
+    def _keep(m: re.Match[str]) -> str:
+        kept.append(m.group(2))
+        return f"{m.group(1)} {_CODE_MARK}K{len(kept) - 1}{_CODE_MARK}"
+
+    s = _CODE_NUM.sub(_keep, s)
+    s = _NUM.sub("<N>", s)
+    s = re.sub(f"{_CODE_MARK}K(\\d+){_CODE_MARK}", lambda m: kept[int(m.group(1))], s)
+    s = _WS.sub(" ", s).rstrip(" .")
+    return s[:280]
+
+
+def fingerprint_q1(*, err: str, cls: str = "", eco: str = "", rt: str = "", dep: list[str] | None = None) -> str:
+    """The quote-alias hash (local lookup only). A rule/error ID, when present, keys it the same as today."""
+    nerr = _error_material(err, eco=eco)
+    if not nerr.startswith("id="):
+        nerr = "q1:" + qnormalize_error(err)
+    return _hash_material(_join_material(nerr=nerr, cls=cls, eco=eco, rt=rt, dep=dep, raw=err))
+
+
+def same_fingerprint_alias(
+    *,
+    query_err: str = "",
+    query_cls: str = "",
+    query_eco: str = "",
+    query_rt: str = "",
+    query_dep: list[str] | None = None,
+    claim_err: str = "",
+    claim_cls: str = "",
+    claim_eco: str = "",
+    claim_rt: str = "",
+    claim_dep: list[str] | None = None,
+) -> bool:
+    """True when the two differ only in quoting (same q1). Callers check :func:`same_fingerprint` first."""
+    if not query_err or not claim_err:
+        return False
+    if not (_QUOTE_CHARS.search(query_err) or _QUOTE_CHARS.search(claim_err)):
+        return False  # no quote on either side: q1 cannot join anything normalize_error did not
+    a = fingerprint_q1(err=query_err, cls=query_cls, eco=query_eco, rt=query_rt, dep=query_dep)
+    b = fingerprint_q1(err=claim_err, cls=claim_cls, eco=claim_eco, rt=claim_rt, dep=claim_dep)
+    return a == b
+
+
 _SYMBOL = re.compile(r"\b[A-Za-z_][A-Za-z0-9_.]{2,79}\b")
 _PACKAGE = re.compile(r"(?:no module named|cannot find module|package)\s+['\"]?([@A-Za-z0-9_./-]+)", re.I)
 

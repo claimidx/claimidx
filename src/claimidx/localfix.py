@@ -442,7 +442,35 @@ def same_repo(cwd_a: str | None, cwd_b: str | None) -> bool:
     return canon_path(a) == canon_path(b)
 
 
-def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict[str, Any] | None, str]:
+def _alias_row(rows: list[dict[str, Any]], err: str, env: dict[str, Any]) -> dict[str, Any] | None:
+    """0.7.37: a kept record for the same failure spelled with or without quotes (q1), in the same env.
+
+    The record's own fingerprint must be reproduced from its stored error under this env (so eco/rt/dep
+    match, not just the words); then the quote-alias hashes must agree. Local lookup only: nothing is stored.
+    """
+    from .fingerprint import classify, fingerprint, same_fingerprint_alias
+    from .security import redact
+
+    q = redact(err or "")[:280]
+    eco, rt, dep = str(env.get("eco") or ""), str(env.get("rt") or ""), list(env.get("dep") or [])
+    qcls = str(env.get("cls") or classify(q))
+    for row in rows:
+        if row.get("kind") != KIND:
+            continue
+        rerr = str(row.get("err") or "")
+        if not rerr:
+            continue
+        rcls = classify(rerr)
+        if fingerprint(err=rerr, cls=rcls, eco=eco, rt=rt, dep=dep) != str(row.get("fp") or ""):
+            continue  # recorded under another env (or its text was redacted): never an alias
+        if same_fingerprint_alias(
+            query_err=q, query_cls=qcls, query_eco=eco, query_rt=rt, query_dep=dep, claim_err=rerr, claim_cls=rcls, claim_eco=eco, claim_rt=rt, claim_dep=dep
+        ):
+            return row
+    return None
+
+
+def _lookup(store, fp: str, err: str = "", cwd: str | None = None, env: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str]:
     """The kept record for `fp`, else (same repo only) one whose stored error normalizes the same. Read-only.
 
     A fingerprint match is used in any repo. The error-text fallback is a weaker match and is
@@ -457,9 +485,16 @@ def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict
     if not err:
         return None, ""
     try:
-        rows = store.iter_drafts(_ID_PREFIX)
+        rows = list(store.iter_drafts(_ID_PREFIX))
     except Exception:
         return None, ""
+    if env is not None:
+        try:
+            hit = _alias_row(rows, err, env)
+        except Exception:
+            hit = None
+        if hit:
+            return hit, "alias"
     for row in rows:
         row_cwd = str(row.get("cwd") or "")
         if row.get("synced") or not _abs_any(row_cwd):
@@ -471,7 +506,16 @@ def _lookup(store, fp: str, err: str = "", cwd: str | None = None) -> tuple[dict
     return None, ""
 
 
-def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: dict[str, Any] | None = None, now: float | None = None) -> dict[str, Any] | None:
+def recall_fp(
+    store,
+    fp: str,
+    *,
+    err: str = "",
+    cwd: str | None = None,
+    prev: dict[str, Any] | None = None,
+    now: float | None = None,
+    env: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """Hook/run path: the stored fix for this fingerprint (or, in the same repo, the same error text), or None.
 
     `repeat` is true inside an episode already recalled. Hosts should call :func:`recall` instead.
@@ -479,7 +523,7 @@ def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: di
     """
     if not enabled() or not (fp or err):
         return None
-    data, via = _lookup(store, fp, err, cwd=cwd)
+    data, via = _lookup(store, fp, err, cwd=cwd, env=env)
     if not data:
         return None
     now = time.time() if now is None else now
@@ -650,7 +694,16 @@ def failure_key(error_text: str | None = None, *, command: str = "", output: str
         dep = []
     cls = classify(err)
     fp = fingerprint(err=err, cls=cls, eco=guess.get("eco") or "", rt=guess.get("rt") or "", dep=dep)
-    return {"fp": fp, "err": err[:280], "cls": cls, "eco": guess.get("eco") or "", "command": redact_credentials(command or "")[:400], "cwd": root}
+    return {
+        "fp": fp,
+        "err": err[:280],
+        "cls": cls,
+        "eco": guess.get("eco") or "",
+        "rt": guess.get("rt") or "",
+        "dep": dep,
+        "command": redact_credentials(command or "")[:400],
+        "cwd": root,
+    }
 
 
 def _fix_view(data: dict[str, Any], *, now: float) -> dict[str, Any]:
@@ -688,8 +741,9 @@ def recall(
     Returns ``{"ok", "hit", "fp", "match", "strength", "fix", "text", "reason"}``. On a hit, ``fix`` holds
     ``fix_k``, ``fix_b`` (the diff or pin, empty when it was withheld as secret-shaped), ``check``
     (the command that passed), ``kept_at`` (ISO time), ``age``, ``solve_s``, ``cwd`` and ``err``;
-    ``match`` is ``"fingerprint"`` (``strength`` ``"exact"``) or ``"error"`` (``strength`` ``"weak"``: same error
-    text in the same repo, not the same fingerprint). A weak match is not used across repos. On a miss,
+    ``match`` is ``"fingerprint"`` (``strength`` ``"exact"``), ``"alias"`` (``strength`` ``"exact"``: the same
+    failure spelled with or without quotes, same env; looked up locally, no fingerprint is changed) or ``"error"``
+    (``strength`` ``"weak"``: same error text in the same repo, not the same fingerprint). A weak match is not used across repos. On a miss,
     ``hit`` is false and ``reason`` is ``"no-match"``, ``"disabled"`` (``CLAIMIDX_LOCAL_RECALL=0``) or
     ``"no-error"``. When a lockfile (``uv.lock``, ``package-lock.json``, ``Cargo.lock`` and the like) changed since
     the fix was kept, a hit also carries ``stale: true`` and ``stale_files`` (top level and inside ``fix``): the fix
@@ -710,7 +764,7 @@ def recall(
     base["fp"] = key["fp"]
     try:
         st = _open_store(store)
-        got = recall_fp(st, key["fp"], err=key["err"], cwd=key.get("cwd") or cwd)
+        got = recall_fp(st, key["fp"], err=key["err"], cwd=key.get("cwd") or cwd, env=key)
     except Exception as e:
         return {**base, "ok": False, "reason": "error", "text": f"local index unavailable: {type(e).__name__}"}
     if not got:

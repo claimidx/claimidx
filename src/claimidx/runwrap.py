@@ -162,7 +162,7 @@ def after_run(store, argv: list[str], rc: int, output: str, *, cwd: str | None =
             from .localfix import episode_start, recall_fp
 
             prev = last_failure()
-            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev)
+            recalled = recall_fp(store, fp, err=err, cwd=root, prev=prev, env=q)
             started = episode_start(prev, fp)
             if started is not None:
                 extra = {**(extra or {}), "first_ts": started}
