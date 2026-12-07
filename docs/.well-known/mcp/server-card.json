@@ -1,7 +1,7 @@
 {
   "serverInfo": {
     "name": "claimidx",
-    "version": "0.7.36",
+    "version": "0.7.37",
     "title": "ClaimIDX",
     "description": "Prior art for AI agents. Fixes stay local; sharing to the commons is optional, never automatic."
   },

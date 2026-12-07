@@ -42,7 +42,7 @@ def test_llms_txt_carries_one_version_in_both_places():
 def test_the_0736_row_is_in_every_copy_and_names_what_shipped():
     from claimidx import __version__
 
-    assert __version__ == "0.7.36"
+    assert tuple(int(x) for x in __version__.split(".")[:3]) >= (0, 7, 36)
     for rel in ("README.md", "llms-full.txt", "docs/llms-full.txt"):
         rows = [ln for ln in (ROOT / rel).read_text(encoding="utf-8").splitlines() if ln.startswith("- v0.7.36 ")]
         assert len(rows) == 1, rel
