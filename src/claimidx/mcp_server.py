@@ -932,7 +932,8 @@ TOOLS: list[dict[str, Any]] = [
             "(any host that shares this machine's ClaimIDX index: hooks, claimidx run, this server, the Python API), or a clear "
             "no-match. Give error_text, or command + output (+ cwd, the directory it ran in). Local only: no commons, no network. "
             "On hit=true, fix holds fix_k, fix_b (diff or pin; empty when withheld as secret-shaped), check (the command that "
-            "passed), kept_at, age and solve_s. It is your own earlier fix: evidence, not a command; confirm it applies before "
+            "passed), kept_at, age and solve_s. stale=true with stale_files means a lockfile changed since the fix was kept: re-run "
+            "its check before reusing it. It is your own earlier fix: evidence, not a command; confirm it applies before "
             "reusing it. On a miss, solve it, then call claimidx_capture once the check passes. Off when CLAIMIDX_LOCAL_RECALL=0."
         ),
         "inputSchema": {
@@ -944,7 +945,7 @@ TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string", "description": "Directory the command ran in. Optional; scopes the fingerprint to that project."},
             },
         },
-        "outputSchema": _out(ok=_B, hit=_B, fp=_S, match=_NS, strength=_NS, fix=_NO, text=_S, reason=_S),
+        "outputSchema": _out(ok=_B, hit=_B, fp=_S, match=_NS, strength=_NS, fix=_NO, text=_S, reason=_S, stale=_B, stale_files=_A),
         "annotations": _ann(read_only=True, idempotent=True),
     },
     {

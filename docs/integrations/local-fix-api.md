@@ -37,7 +37,7 @@ Signatures (stable; both return plain JSON-safe dicts and never raise on bad inp
 ```python
 localfix.recall(error_text: str | None = None, *, command: str = "", output: str = "",
                 cwd: str | None = None, store=None) -> dict
-# {"ok", "hit", "fp", "kept_fp", "match", "strength", "fix", "text", "reason"}
+# {"ok", "hit", "fp", "kept_fp", "match", "strength", "fix", "text", "reason"}  (+ "stale", "stale_files" when stale)
 # reason: "hit" | "no-match" | "disabled" | "no-error"; match: "fingerprint" | "error" | None; strength: "exact" | "weak" | None
 
 localfix.capture(error_text: str | None = None, *, command: str = "", output: str = "",
@@ -48,6 +48,8 @@ localfix.capture(error_text: str | None = None, *, command: str = "", output: st
 ```
 
 Pass the same `cwd` to both calls: it scopes the fingerprint to the project. A fingerprint match works from any directory on this machine. If the fingerprint misses but the error text is the same, recall still hits **in the same repo** (the same git root, or the same directory when there is no repo) and reports `match: "error"` with `strength: "weak"`. The text it prints labels that as a weaker match. A same-error hit in a different repo is not returned.
+
+**Stale marks (0.7.36).** When a fix is kept, ClaimIDX stamps the lockfiles it can see in `cwd` and in that directory's git root (`uv.lock`, `poetry.lock`, `Pipfile.lock`, `pdm.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, `composer.lock`, `gradle.lockfile`; nothing deeper, and never `requirements.txt`, `pyproject.toml`, `package.json`, `go.mod` or `Cargo.toml`). If one of them has different content when the fix is recalled (or was deleted), the hit carries `stale: true` and `stale_files` (top level and inside `fix`), and the text gains one line: `CLAIMIDX this fix may be stale: uv.lock changed since it was kept. Re-run the check before reusing it.` The fix and its check are still returned: the mark is a warning, never a filter. A touch, a line-ending rewrite or a branch round trip is not a change. The stamp is local only: it never travels over private sync, so a synced fix is never marked, and a fix kept before 0.7.36 has no stamp until its check passes again after a recall.
 
 ## 2. MCP over stdio
 

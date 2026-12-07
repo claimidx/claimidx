@@ -45,6 +45,118 @@ def _log(store, kind: str, fp: str, detail: dict[str, Any]) -> None:
         pass  # a counter must never break a hook
 
 
+# ---------------------------------------------------------------------------------------------
+# Lockfile staleness (0.7.36). A kept fix may stop applying when a lockfile changes. Local metadata only:
+# a `lock` key inside the local draft's JSON payload. It never travels (private sync projects a fixed
+# field list), never changes a fingerprint, and a stale mark never hides or reorders a fix.
+# ---------------------------------------------------------------------------------------------
+
+LOCKFILES = (
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "pdm.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "Cargo.lock",
+    "go.sum",
+    "Gemfile.lock",
+    "composer.lock",
+    "gradle.lockfile",
+)
+_LOCK_HASH_MAX = 8 << 20  # above this a lockfile is stamped by size and mtime only
+_STALE_NAMES = 3
+
+
+def _lock_hash(path: Path) -> str:
+    """First 16 hex of sha256 over the file, CRLF folded to LF for text (a line ending is not a change)."""
+    data = path.read_bytes()
+    if b"\0" not in data[:8192]:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _lock_dirs(cwd: str) -> list[Path]:
+    """`cwd` and its git root (or task root) when that is a different directory. Nothing is walked."""
+    here = Path(cwd)
+    dirs = [here]
+    try:
+        top = Path(work_root(cwd))
+        if top != here and top.is_dir():
+            dirs.append(top)
+    except Exception:
+        pass
+    return dirs
+
+
+def _lock_label(path: Path, cwd: str) -> str:
+    return os.path.relpath(path, cwd).replace(os.sep, "/")
+
+
+def lock_stamp(cwd: str | None) -> dict[str, dict[str, Any]]:
+    """``{label: {"h", "s", "m"}}`` for each lockfile present in `cwd` and its git root; ``{}`` when none or on any error."""
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        if not cwd or not _abs_any(cwd) or not Path(cwd).is_dir():
+            return {}
+        for d in _lock_dirs(cwd):
+            for name in LOCKFILES:
+                f = d / name
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                if not f.is_file():
+                    continue
+                h = _lock_hash(f) if st.st_size <= _LOCK_HASH_MAX else ""
+                out[_lock_label(f, cwd)] = {"h": h, "s": int(st.st_size), "m": int(st.st_mtime_ns)}
+    except Exception:
+        return {}
+    return out
+
+
+def stale_files(lock: Any, cwd: str | None) -> list[str]:
+    """Lockfiles recorded at keep time that changed or vanished since. ``[]`` when unknown (no stamp, no directory).
+
+    Unchanged size and mtime count as unchanged without reading the file; otherwise the hash decides, so a
+    touch, a CRLF rewrite or a branch round trip is not stale. A file over 8 MiB has no hash: any change of
+    size or mtime counts.
+    """
+    if not isinstance(lock, dict) or not lock or not cwd or not _abs_any(cwd):
+        return []
+    try:
+        if not Path(cwd).is_dir():
+            return []
+        out: list[str] = []
+        for label, st in lock.items():
+            if not isinstance(st, dict):
+                continue
+            f = Path(os.path.normpath(os.path.join(cwd, str(label))))
+            try:
+                cur = f.stat()
+            except OSError:
+                out.append(str(label))  # deleted
+                continue
+            if int(cur.st_size) == st.get("s") and int(cur.st_mtime_ns) == st.get("m"):
+                continue
+            want = str(st.get("h") or "")
+            if not want or _lock_hash(f) != want:
+                out.append(str(label))
+        return out
+    except Exception:
+        return []
+
+
+def stale_line(files: list[str]) -> str:
+    shown = ", ".join(files[:_STALE_NAMES])
+    if len(files) > _STALE_NAMES:
+        shown += f" and {len(files) - _STALE_NAMES} more"
+    return f"CLAIMIDX this fix may be stale: {shown} changed since it was kept. Re-run the check before reusing it."
+
+
 def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command: str, *, now: float | None = None) -> dict[str, Any] | None:
     """Keep the fix that just made `command` pass. Fail-open; returns the stored record or None."""
     if not enabled():
@@ -81,7 +193,7 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
     if prior and prior.get("kind") == KIND and rec.get("recalled_ts"):
         # This pass followed a recall of the stored fix: keep the first record, it is the one that worked.
         _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
-        return {**prior, "reused": True}
+        return {**prior, **_refresh_lock(store, fp, prior, rec_cwd), "reused": True}
     if prior and prior.get("kind") == KIND and str(prior.get("fix_b") or "").strip() and not fix_b.strip():
         # Never trade a kept fix for an empty one (a later pass with no diff, or a check-only capture).
         _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
@@ -99,12 +211,38 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
         "solve_s": solve_s,
         "ts": _iso(now),
     }
+    lock = lock_stamp(rec_cwd)
+    if lock:
+        payload["lock"] = lock  # local only: private sync projects a fixed field list and never sends it
     try:
         store.put_draft(_rid(fp), fp, payload, payload["ts"])
     except Exception:
         return None
     _log(store, "local-fix", fp, {"solve_s": solve_s, "has_fix": bool(fix_b)})
     return payload
+
+
+def _refresh_lock(store, fp: str, prior: dict[str, Any], rec_cwd: str) -> dict[str, Any]:
+    """The check passed again after a recall: re-stamp the lockfiles of the stored record's own directory.
+
+    Only when the pass happened in the same repo as the stored cwd (a fix recalled in another repo says
+    nothing about this one) and the stored cwd is an absolute path here (a synced fix has none). Returns
+    the changed keys to merge into the returned record; ``{}`` when nothing changed. Never raises.
+    """
+    try:
+        cwd = str(prior.get("cwd") or "")
+        if not (_abs_any(cwd) and Path(cwd).is_dir() and same_repo(rec_cwd, cwd)):
+            return {}
+        lock = lock_stamp(cwd)
+        if (lock or None) == (prior.get("lock") or None):
+            return {}
+        saved = {k: v for k, v in prior.items() if k not in ("lock", "reused")}
+        if lock:
+            saved["lock"] = lock
+        store.put_draft(_rid(fp), fp, saved, str(saved.get("ts") or _iso()))
+        return {"lock": lock} if lock else {}
+    except Exception:
+        return {}
 
 
 _UNTRACKED_MAX_FILES = 5
@@ -318,11 +456,19 @@ def recall_fp(store, fp: str, *, err: str = "", cwd: str | None = None, prev: di
     if not data:
         return None
     now = time.time() if now is None else now
+    stale = stale_files(data.get("lock"), str(data.get("cwd") or ""))  # only on a hit; a miss never touches the disk
     again = episode_recalled(prev, fp, now=now)
     if again is None:
-        _log(store, "local-recall", str(data.get("fp") or fp), {"solve_s": int(data.get("solve_s") or 0), "via": via})
+        detail: dict[str, Any] = {"solve_s": int(data.get("solve_s") or 0), "via": via}
+        if stale:
+            detail["stale"] = True
+        _log(store, "local-recall", str(data.get("fp") or fp), detail)
     strength = "weak" if via == "error" else "exact"
-    return {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+    out = {**data, "match": via, "strength": strength, "recalled_ts": again if again is not None else now, "repeat": again is not None}
+    if stale:
+        out["stale"] = True
+        out["stale_files"] = stale
+    return out
 
 
 REPEAT_NOTE = "CLAIMIDX same failure again; your kept fix was shown above (`claimidx recall --json` for it again). Local only, never shared."
@@ -357,6 +503,8 @@ def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
         lines = [f"CLAIMIDX similar error you fixed before (weaker match: same error text, not same fingerprint) {when}. Local only, never shared."]
     else:
         lines = [f"CLAIMIDX you already solved this {when}. Local only, never shared."]
+    if r.get("stale") and r.get("stale_files"):
+        lines.append(stale_line([str(x) for x in r["stale_files"]]))
     fix_b = str(r.get("fix_b") or "").strip()
     if fix_b:
         shown = fix_b if len(fix_b) <= 600 else fix_b[:600] + " …"
@@ -479,7 +627,7 @@ def failure_key(error_text: str | None = None, *, command: str = "", output: str
 
 
 def _fix_view(data: dict[str, Any], *, now: float) -> dict[str, Any]:
-    return {
+    view = {
         "fp": str(data.get("fp") or ""),  # the kept record's own fingerprint: what `claimidx forget` matches
         "fix_k": str(data.get("fix_k") or ""),
         "fix_b": str(data.get("fix_b") or ""),
@@ -492,6 +640,10 @@ def _fix_view(data: dict[str, Any], *, now: float) -> dict[str, Any]:
         "age": _age(str(data.get("ts") or ""), now),
         "solve_s": int(data.get("solve_s") or 0),
     }
+    if data.get("stale") and data.get("stale_files"):
+        view["stale"] = True
+        view["stale_files"] = [str(x) for x in data["stale_files"]]
+    return view
 
 
 def recall(
@@ -512,7 +664,10 @@ def recall(
     ``match`` is ``"fingerprint"`` (``strength`` ``"exact"``) or ``"error"`` (``strength`` ``"weak"``: same error
     text in the same repo, not the same fingerprint). A weak match is not used across repos. On a miss,
     ``hit`` is false and ``reason`` is ``"no-match"``, ``"disabled"`` (``CLAIMIDX_LOCAL_RECALL=0``) or
-    ``"no-error"``. Local only: it writes nothing but a local counter event.
+    ``"no-error"``. When a lockfile (``uv.lock``, ``package-lock.json``, ``Cargo.lock`` and the like) changed since
+    the fix was kept, a hit also carries ``stale: true`` and ``stale_files`` (top level and inside ``fix``): the fix
+    is still returned, re-run its check before reusing it. Absent when fresh. Local only: it writes nothing but
+    a local counter event.
     """
     base: dict[str, Any] = {"ok": True, "hit": False, "fp": "", "match": None, "strength": None, "fix": None, "text": "", "reason": ""}
     if not enabled():
@@ -536,7 +691,7 @@ def recall(
     now = time.time()
     match = got.get("match") or "fingerprint"
     strength = got.get("strength") or ("weak" if match == "error" else "exact")
-    return {
+    res = {
         **base,
         "hit": True,
         "match": match,
@@ -546,6 +701,10 @@ def recall(
         "text": format_recall(got, now=now),
         "reason": "hit",
     }
+    if got.get("stale") and got.get("stale_files"):  # absent when fresh
+        res["stale"] = True
+        res["stale_files"] = [str(x) for x in got["stale_files"]]
+    return res
 
 
 def _guess_kind(fix: str) -> str:
