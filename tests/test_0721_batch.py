@@ -242,7 +242,7 @@ def test_path_b_next_names_the_newest_local_claim(tmp_path: Path):
     store.log("publish", did, "cix_newest", {})
     cta = path_b_cta(store, did)
     assert cta["claim_id"] == "cix_newest"
-    assert cta["next"] == "claimidx share cix_newest --yes"
+    assert cta["next"] == "claimidx share --help"  # 0.7.36: bare command; the id stays in claim_id
 
 
 # --- 9: MCP leaderboard rejects a non-string `own` with a structured error ----------------

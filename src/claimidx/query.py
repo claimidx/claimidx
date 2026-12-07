@@ -234,7 +234,7 @@ def ingest(
 
     Private home may still receive the full record when configured. The public commons needs
     `share_yes=True` (explicit confirm). `share=False` is `--local`: the claim stays on this
-    machine until `claimidx share <id> --yes`. `CLAIMIDX_SHARE=0` / `CLAIMIDX_COMMONS=0` keep everything
+    machine until you share it (`claimidx share --help`). `CLAIMIDX_SHARE=0` / `CLAIMIDX_COMMONS=0` keep everything
     local. A hint eval never leaves the machine anyway.
     """
     path = db or os.environ.get("CLAIMIDX_DB") or str(DEFAULT_DB)

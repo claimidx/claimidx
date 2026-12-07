@@ -230,7 +230,7 @@ def test_local_is_a_durable_decision_not_a_flag_for_one_run(tmp_path: Path, comm
     out = json.loads(capsys.readouterr().out)
     cid = out["id"]
     assert out["share"]["status"] == "local" and out["share"]["id"] == cid
-    assert "claimidx share" in out["share"]["hint"] and "--yes" in out["share"]["hint"]
+    assert out["share"]["hint"] == "Kept locally. Sharing is optional: claimidx share --help"
     assert not commons
     # A new process, a reconnect, a bulk share: still local.
     monkeypatch.delenv("CLAIMIDX_SHARE", raising=False)
@@ -263,7 +263,8 @@ def test_success_output_names_the_destination(tmp_path: Path, commons, capsys, m
     remember_failure("ModuleNotFoundError: No module named 'csv'", cwd=str(tree), eco="py")
     assert main(["--db", db, "claim", "--yes", "--no-diff", "--no-clean-room", "--local", "--fix", "pip install csv"]) == 0
     err = capsys.readouterr().err
-    assert "kept on this machine" in err and "claimidx share cix_" in err
+    assert "kept on this machine" in err and "--yes" not in err.splitlines()[-1]
+    assert err.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
 
     def down(url, payload, token="", timeout=20.0):
         raise home.HomeError("connection refused")
@@ -368,7 +369,8 @@ def test_publish_success_output_names_the_destination(tmp_path: Path, commons, c
         == 0
     )
     err = capsys.readouterr().err
-    assert "kept on this machine" in err and "claimidx share cix_" in err
+    assert "kept on this machine" in err and "--yes" not in err.splitlines()[-1]
+    assert err.rstrip().splitlines()[-1] == "Kept locally. Sharing is optional: claimidx share --help"
 
     def down(url, payload, token="", timeout=20.0):
         raise home.HomeError("connection refused")

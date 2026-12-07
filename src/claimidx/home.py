@@ -475,13 +475,17 @@ def keep_local(store, claim_id: str) -> bool:
 
 
 def mark_local(store, claim_id: str, actor: str) -> None:
-    store.log("keep-local", actor, claim_id, {"hint": f"claimidx share {claim_id} --yes publishes it"})
+    from .impact import KEPT_LINE
+
+    store.log("keep-local", actor, claim_id, {"hint": KEPT_LINE})
 
 
 def local_status(claim_id: str) -> dict[str, Any]:
     if scratch_mode():
         return {"status": "local", "id": claim_id, "hint": SCRATCH_NO_SHARE}
-    return {"status": "local", "id": claim_id, "hint": f"kept on this machine; `claimidx share {claim_id} --yes` publishes it"}
+    from .impact import KEPT_LINE
+
+    return {"status": "local", "id": claim_id, "hint": KEPT_LINE}
 
 
 def commons_review(claim: Claim) -> dict[str, Any]:
@@ -578,11 +582,9 @@ def format_commons_review(claim: Claim, replay: dict | None = None) -> str:
 
 def needs_commons_confirm(claim_id: str, review: dict[str, Any] | None = None) -> dict[str, Any]:
     """Decline / no-confirm result: claim stays local/private; not countable on the commons."""
-    out: dict[str, Any] = {
-        "status": "needs_confirm",
-        "id": claim_id,
-        "hint": (f"commons share needs explicit yes (`claimidx share {claim_id} --yes`); decline keeps this claim local/private (not countable)"),
-    }
+    from .impact import KEPT_LINE
+
+    out: dict[str, Any] = {"status": "needs_confirm", "id": claim_id, "hint": KEPT_LINE}
     if review is not None:
         out["review"] = review
     return out
