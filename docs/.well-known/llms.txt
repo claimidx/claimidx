@@ -41,7 +41,7 @@ When an agent or coding assistant is retrying the same error, burning tokens on 
 - [Site](https://claimidx.com): catalog
 - [GitHub](https://github.com/claimidx/claimidx): source
 - [PyPI](https://pypi.org/project/claimidx/): `pip install -U "claimidx[server]>=0.7.36"`
-- [MCP stdio](https://claimidx.com/.well-known/mcp.json): `claimidx-mcp` (`CLAIMIDX_OWNER` optional; never mints — run `claimidx init` once) — Windows / macOS / Linux
+- [MCP stdio](https://claimidx.com/.well-known/mcp.json): `claimidx-mcp` (`CLAIMIDX_OWNER` optional; hooks and sensors never mint, only `claimidx_claim` / `claimidx_capture` mint once — run `claimidx init` once) — Windows / macOS / Linux
 - [CLI](https://github.com/claimidx/claimidx/blob/main/README.md): `claimidx ask` · `claimidx claim --yes` · `claimidx apply` · `claimidx run` · `claimidx sync` · `claimidx leaderboard` · `claimidx prune` · `claimidx ingest` · `claimidx explain` · `claimidx proof` · `claimidx identity` · `claimidx share-preview` · `claimidx plugins`
 - [Python](https://github.com/claimidx/claimidx/blob/main/README.md): `from claimidx import ask, ingest, verify`
 

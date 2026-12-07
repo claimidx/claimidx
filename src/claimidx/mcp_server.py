@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -209,7 +210,7 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Ask before retrying",
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
-            "and writes an ask event (the MCP server never mints a DID; run `claimidx init` once). Returns path_b: ask alone is not a countable "
+            "and writes an ask event (asks never mint a DID; run `claimidx init` once or set CLAIMIDX_OWNER). Returns path_b: ask alone is not a countable "
             "commons DID — when path_b.countable is false, path_b.next never publishes anything: after a local claim it is exactly the bare command `claimidx share --help` and path_b.why carries `Kept locally. Sharing is optional: claimidx share --help` (sharing is optional; claim --yes alone stays local); it is empty under --scratch. "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
@@ -1278,15 +1279,23 @@ def handle(msg: dict, store: Store) -> dict:
 
             args = {**args, "err": redact_credentials(args["err"])}
         try:
-            res = _call(name, args, store)
+            from .team import allow_mint
+
+            # 0.7.37: only explicit write tools may mint an identity (once); hooks, sensors and reads never do.
+            with allow_mint() if name in _MINT_TOOLS else contextlib.nullcontext():
+                if name == "claimidx_capture":
+                    from .team import resolve_owner
+
+                    resolve_owner(None)  # capture keeps a local fix only; the explicit write still mints once
+                res = _call(name, args, store)
             out = _text(res)
             if isinstance(res, dict) and res.get("ok") is False and res.get("error"):
                 out["isError"] = True  # e.g. replay-net-unenforced: the caller must see a failure, not a quiet skip
-            return _ok(mid, out)
+            return _ok(mid, _with_anon_hint(out))
         except KeyError as e:
             return _err(mid, -32602, f"Invalid params: missing {e}")
         except Exception as e:
-            return _ok(mid, {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True})
+            return _ok(mid, _with_anon_hint({"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}))
     if method == "ping":
         return _ok(mid, {})
     return _err(mid, -32601, f"unknown method {method}")
@@ -1302,6 +1311,51 @@ def _commons_status() -> dict[str, Any]:
         return {"enabled": True, "api": commons_api(), "ok": bool(health.get("ok")), "claims": health.get("claims")}
     except (HomeError, ValueError, OSError) as e:
         return {"enabled": True, "api": commons_api(), "ok": False, "error": str(e)[:120]}
+
+
+_MINT_TOOLS = frozenset({"claimidx_claim", "claimidx_capture"})
+
+
+def _is_anon() -> bool:
+    try:
+        from .config import read_install_identity
+
+        if (os.environ.get("CLAIMIDX_OWNER") or os.environ.get("CLAIMIDX_AGENT") or "").strip():
+            return False
+        return not read_install_identity().get("has_any")
+    except Exception:
+        return False
+
+
+def _anon_hint() -> str:
+    from .team import NO_IDENTITY_HINT
+
+    return NO_IDENTITY_HINT
+
+
+def _with_anon_hint(out: Any) -> Any:
+    """0.7.37: with no identity on this machine, an MCP result names the exact init command (stderr is not shown
+    to the agent). Added as a ``no_identity_hint`` key, so the JSON text stays valid JSON."""
+    try:
+        if not isinstance(out, dict) or not _is_anon():
+            return out
+        hint = _anon_hint()
+        parts = out.get("content") or []
+        if parts and isinstance(parts[0], dict) and isinstance(parts[0].get("text"), str):
+            try:
+                body = json.loads(parts[0]["text"])
+            except ValueError:
+                body = None
+            if isinstance(body, dict):
+                body.setdefault("no_identity_hint", hint)
+                parts[0]["text"] = json.dumps(body, default=str)
+            elif hint not in parts[0]["text"]:
+                parts[0]["text"] = parts[0]["text"].rstrip("\n") + "\n" + hint
+        if isinstance(out.get("structuredContent"), dict):
+            out["structuredContent"].setdefault("no_identity_hint", hint)
+    except Exception:
+        pass
+    return out
 
 
 def _call(name: str, args: dict[str, Any], store: Store) -> Any:
@@ -2110,7 +2164,9 @@ def main() -> None:
     secure_home()  # tighten an older ~/.claimidx (dir 0700, files 0600) before anything is written
     from .team import set_no_mint
 
-    set_no_mint(True)  # 0.7.37: the MCP server never mints an identity; it re-adopts one or stays read-only anon
+    set_no_mint(
+        True
+    )  # 0.7.37: the MCP server never mints an identity; it re-adopts one or stays anon; only claimidx_claim and claimidx_capture lift this for their own call
     store: Any
     try:
         store = Store(os.environ.get("CLAIMIDX_DB") or None)

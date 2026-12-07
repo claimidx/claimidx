@@ -23,7 +23,7 @@
       "environmentVariables": [
         {
           "name": "CLAIMIDX_OWNER",
-          "description": "Optional. Set it, or run claimidx init once, to give the server a DID; the MCP server never mints one itself (reads work without one). Anonymous writes refused.",
+          "description": "Optional. Set it, or run claimidx init once, to give the server a DID; hooks and sensors never mint; only claimidx_claim and claimidx_capture mint one, once (reads work without one). Anonymous writes refused.",
           "isRequired": false,
           "isSecret": false
         }

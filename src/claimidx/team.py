@@ -6,6 +6,7 @@ no people, organizations, roles, or deployment-specific identity data.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -74,17 +75,31 @@ def default_agent_name(key_did: str = "") -> str:
     return f"agent-{secrets.token_hex(3)}"
 
 
-# 0.7.37 (C): hook and MCP processes never mint an identity (set by cmd_hook and the MCP main loop).
+# 0.7.37 (C): hooks and sensors never mint an identity. The CLI sets this for `hook`; the MCP server sets it for
+# its whole life and lifts it only while an explicit write tool (claimidx_claim, claimidx_capture) runs.
 _NO_MINT = False
 _NO_MINT_HINTED = False
 # 0.7.37 (A): the store the CLI was pointed at (--db), so an init event lands next to the identity it names.
 _INIT_DB: str | None = None
-NO_IDENTITY_HINT = "claimidx: no identity on this machine yet; reads work, writes wait. Run `claimidx init` once to create one."
+NO_IDENTITY_HINT = "claimidx: no identity on this machine yet. Run `claimidx init` once, or set CLAIMIDX_OWNER to a DID (did:claimidx:<name>)."
+INIT_COMMAND_HINT = "run `claimidx init` once on this machine, or set CLAIMIDX_OWNER to a DID (did:claimidx:…)"
 
 
 def set_no_mint(on: bool = True) -> None:
     global _NO_MINT
     _NO_MINT = bool(on)
+
+
+@contextlib.contextmanager
+def allow_mint():
+    """Temporarily let the current call mint (an explicit MCP write tool). Restores the previous setting."""
+    global _NO_MINT
+    prev = _NO_MINT
+    _NO_MINT = False
+    try:
+        yield
+    finally:
+        _NO_MINT = prev
 
 
 def set_init_db(path: str | None) -> None:

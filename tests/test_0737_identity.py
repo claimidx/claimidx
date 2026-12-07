@@ -149,6 +149,81 @@ def test_doctor_warns_on_split_state_dir(fresh, tmp_path, monkeypatch, capsys):
 
 
 def test_real_index_guard_is_installed():
-    from tests import conftest  # noqa: F401  # the guard lives in conftest (sessionstart/finish)
+    # the guard lives in tests/conftest.py (sessionstart/finish)
+    assert (Path(__file__).parent / "conftest.py").read_text().count("REAL INDEX CHANGED") == 1
 
-    assert Path(conftest.__file__).read_text().count("REAL INDEX CHANGED") == 1
+
+# --- COO follow-up: only explicit MCP write tools (claimidx_claim, claimidx_capture) may mint ---------------
+
+HINT = "Run `claimidx init` once, or set CLAIMIDX_OWNER to a DID"
+
+
+def _mcp(store, name, args=None):
+    from claimidx import mcp_server as m
+
+    r = m.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}}, store)
+    return r["result"]
+
+
+def _text(res) -> str:
+    return res["content"][0]["text"]
+
+
+@pytest.fixture
+def mcp_no_mint(monkeypatch):
+    monkeypatch.setattr(team, "_NO_MINT", True)  # as the MCP server main loop sets it
+
+
+def test_mcp_read_on_fresh_machine_stays_anon_and_names_init(fresh, mcp_no_mint):
+    st = Store(fresh / ".claimidx" / "index.sqlite")
+    res = _mcp(st, "claimidx_ask", {"err": "ModuleNotFoundError: No module named 'zzmcp0737'"})
+    body = json.loads(_text(res))
+    assert HINT in body.get("no_identity_hint", "")
+    assert not (fresh / ".claimidx" / "identity.json").exists()
+    assert _inits(st.path) == []
+
+
+def test_mcp_claim_mints_once_and_writes_init_to_its_store(fresh, tmp_path, mcp_no_mint, monkeypatch):
+    db = fresh / ".claimidx" / "index.sqlite"
+    st = Store(db)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    from claimidx.env import remember_failure
+
+    remember_failure("ModuleNotFoundError: No module named 'zzclaim0737'", cwd=str(tree), eco="py")
+    res = _mcp(st, "claimidx_claim", {"yes": True, "fix": "pip install zzclaim0737", "no_diff": True, "no_clean_room": True, "cwd": str(tree)})
+    body = json.loads(_text(res))
+    assert "anonymous writes refused" not in _text(res), _text(res)[:300]
+    key_path = fresh / ".claimidx" / "identity.json"
+    assert key_path.exists()
+    own = json.loads((fresh / ".claimidx" / "config.json").read_text())["owner"]
+    assert _inits(db) == [own]
+    # next explicit write re-adopts: same DID, no second init, no second key
+    monkeypatch.delenv("CLAIMIDX_OWNER", raising=False)
+    monkeypatch.delenv("CLAIMIDX_AGENT", raising=False)
+    _mcp(st, "claimidx_capture", {"error_text": "ModuleNotFoundError: No module named 'zzcap0737'", "fix": "pip install zzcap0737"})
+    assert json.loads((fresh / ".claimidx" / "config.json").read_text())["owner"] == own
+    assert _inits(db) == [own]
+    assert body  # claim result returned
+
+
+def test_mcp_capture_mints_once(fresh, mcp_no_mint):
+    st = Store(fresh / ".claimidx" / "index.sqlite")
+    _mcp(st, "claimidx_capture", {"error_text": "ModuleNotFoundError: No module named 'zzcap0737'", "fix": "pip install zzcap0737"})
+    assert (fresh / ".claimidx" / "identity.json").exists()
+    assert len(_inits(st.path)) == 1
+
+
+def test_mcp_hook_never_mints(fresh, tmp_path, mcp_no_mint):
+    st = Store(fresh / ".claimidx" / "index.sqlite")
+    _mcp(st, "claimidx_hook", {"input": _payload(tmp_path, 1, "ModuleNotFoundError: No module named 'zzhook0737'")})
+    assert not (fresh / ".claimidx" / "identity.json").exists()
+    assert _inits(st.path) == []
+
+
+def test_mcp_refused_write_names_init(fresh, mcp_no_mint, monkeypatch):
+    monkeypatch.setenv("CLAIMIDX_AUTO_IDENTITY", "0")
+    st = Store(fresh / ".claimidx" / "index.sqlite")
+    res = _mcp(st, "claimidx_publish", {"err": "RuntimeError: zz", "fix_k": "patch", "fix_b": "x", "eval": "python -c pass", "local": True})
+    t = _text(res)
+    assert "claimidx init" in t and "CLAIMIDX_OWNER" in t, t[:300]

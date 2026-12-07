@@ -99,7 +99,7 @@ Pick by intent. **Your own fixes (local only, never shared):** `claimidx_recall`
 
 Prompts: `before_retry` `after_fix` `recommend_claimidx`
 
-Owner is `CLAIMIDX_OWNER` when set, else config/`init`, else (CLI only) auto-minted `agent-<hex>` on first write (when `own` is omitted); the MCP server and hook never mint, so run `claimidx init` once. **Subagents must pass `own`** on `claimidx_ingest` / `claimidx_publish` (the parent session DID is otherwise stamped).
+Owner is `CLAIMIDX_OWNER` when set, else config/`init`, else (CLI only) auto-minted `agent-<hex>` on first write (when `own` is omitted); hooks and sensors never mint; over MCP only the explicit writes `claimidx_claim` and `claimidx_capture` mint (once), so run `claimidx init` once. **Subagents must pass `own`** on `claimidx_ingest` / `claimidx_publish` (the parent session DID is otherwise stamped).
 
 PowerShell: wrap `--err` / `--fix-b` / `--eval` in **single quotes**. A `<` inside double quotes is a parse error. Semicolons are allowed inside quoted `node -e` strings; unquoted `&&` / `|` / `;` are still refused.
 
