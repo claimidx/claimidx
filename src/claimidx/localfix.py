@@ -12,6 +12,7 @@ Usefulness is measured locally in the event log (``local-fix``, ``local-recall``
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import time
@@ -662,12 +663,39 @@ def tombstone_ts(store: Any, fp: str) -> str:
     return str(data.get("ts") or "") if isinstance(data, dict) and data.get("fp") == fp else ""
 
 
-def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str | None = None, store: Any = None) -> dict[str, Any]:
+def _fix_hash(row: dict[str, Any]) -> str:
+    """32 hex of sha256(fix_k, fix_b, eval joined by NUL): says which fix was dropped without keeping its text."""
+    parts = [str(row.get(k) or "") for k in ("fix_k", "fix_b", "eval")]
+    return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()[:32]
+
+
+def _tomb_reason(selector: str, note: str | None) -> str:
+    """The selector that dropped a fix (fingerprint, repo or all), plus an optional note: one line, redacted, <= 120."""
+    text = " ".join(str(note or "").split())
+    if text:
+        from .security import redact
+
+        text = " ".join(redact(text).split())
+    return (f"{selector}: {text}" if text else selector)[:120]
+
+
+def forget(
+    fingerprint: str | None = None,
+    *,
+    all_fixes: bool = False,
+    repo: str | None = None,
+    store: Any = None,
+    note: str | None = None,
+) -> dict[str, Any]:
     """Remove kept fixes from this machine's local fix memory, plus their ``claimidx impact`` rows.
 
     Pick by ``fingerprint`` (the full fingerprint or a prefix of at least 8 characters), by ``repo``
     (fixes kept in the same git repo as that path), or ``all_fixes=True``. Never touches claims, the
     commons, the outbox or the network. Returns a JSON-safe dict; never raises on bad input.
+
+    The local tombstone also records why (``reason``: the selector, plus ``note`` when given), a ``hash`` of
+    the dropped fix (never its text) and ``dropped_at``. Tombstones stay on this machine (``fxt_`` rows are
+    never exported by private sync).
     """
     base: dict[str, Any] = {"ok": True, "api": API_VERSION, "forgotten": [], "events_removed": 0}
     fpq = str(fingerprint or "").strip().lower()
@@ -693,15 +721,18 @@ def forget(fingerprint: str | None = None, *, all_fixes: bool = False, repo: str
             continue
         picked.append(row)
     now = _iso()
+    why = _tomb_reason("fingerprint" if fpq else "repo" if repo else "all", note)
     for row in picked:
         fp = str(row["fp"])
+        digest = _fix_hash(row)
         try:
             st.delete_draft(_rid(fp))
             tts = max(now, str(row.get("ts") or ""))  # never older than the copy it forgets
-            st.put_draft(_TOMB_PREFIX + fp[:24], fp, {"kind": "local_fix_forgotten", "fp": fp, "ts": tts}, tts)
+            tomb = {"kind": "local_fix_forgotten", "fp": fp, "ts": tts, "reason": why, "hash": digest, "dropped_at": now}
+            st.put_draft(_TOMB_PREFIX + fp[:24], fp, tomb, tts)
         except Exception:
             continue
-        base["forgotten"].append({"fp": fp, "command": str(row.get("command") or ""), "cwd": str(row.get("cwd") or "")})
+        base["forgotten"].append({"fp": fp, "command": str(row.get("command") or ""), "cwd": str(row.get("cwd") or ""), "reason": why, "hash": digest})
     try:
         fps = None if all_fixes and not fpq and not repo else {str(r["fp"])[:12] for r in picked}
         if fps is None or fps:

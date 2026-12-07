@@ -1271,7 +1271,7 @@ def cmd_forget(ns: argparse.Namespace) -> int:
     st, bad = _local_store_or_error(ns)
     if st is None:
         return bad
-    res = forget(ns.fingerprint or None, all_fixes=bool(ns.all), repo=ns.repo, store=st)
+    res = forget(ns.fingerprint or None, all_fixes=bool(ns.all), repo=ns.repo, store=st, note=getattr(ns, "reason", None))
     if getattr(ns, "fmt", "dense") == "json":
         print(json.dumps(res, indent=2, ensure_ascii=False))
     elif not res.get("ok"):
@@ -2646,6 +2646,7 @@ def build_parser() -> argparse.ArgumentParser:
     fg_.add_argument("fingerprint", nargs="?", default="", help="fingerprint or a prefix of at least 8 characters")
     fg_.add_argument("--repo", default=None, help="forget every fix kept in the same git repo as this path")
     fg_.add_argument("--all", action="store_true", help="forget every kept fix on this machine and all local recall/impact rows")
+    fg_.add_argument("--reason", default=None, help="optional note kept with the local tombstone (one line, redacted, 120 characters at most; never synced)")
     fg_.set_defaults(func=cmd_forget)
     sp_ = sub.add_parser(
         "sync-private",
