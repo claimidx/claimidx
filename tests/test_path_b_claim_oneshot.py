@@ -42,9 +42,9 @@ def test_path_b_cta_after_hold_requires_share_yes(tmp_path: Path):
     cta = path_b_cta(store, did)
     assert cta["held"] is True
     assert cta["countable"] is False
-    assert cta["next"] == "claimidx claim --yes --share-yes"
+    assert cta["next"] == "claimidx share --help"
     assert "&&" not in cta["next"]
-    assert "share-yes" in cta["why"] or "confirm then commons" in cta["why"]
+    assert "share-yes" not in cta["why"] and "share-yes" not in cta["next"]
 
 
 def test_claim_without_failure_still_loud(tmp_path: Path, capsys):

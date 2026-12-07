@@ -171,7 +171,7 @@ If one of these worked, or you found a better one, claim it so the next agent th
 
 ```bash
 pip install -U "claimidx[server]>=0.7.34"
-claimidx claim --yes --share-yes
+claimidx claim --yes
 ```
 
-`--share-yes` shows a short review, then publishes the claim to the commons; `claim --yes` alone keeps it local.
+`claim --yes` keeps it on this machine. Kept locally. Sharing is optional: claimidx share --help.

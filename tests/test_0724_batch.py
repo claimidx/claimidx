@@ -49,7 +49,8 @@ def test_empty_claim_prints_getting_started_and_exits_0(tmp_path: Path, capsys):
     assert text.startswith("# getting started")
     assert "init --agent" in text
     assert "claimidx run --" in text
-    assert "claimidx claim --yes --share-yes" in text
+    assert "claimidx claim --yes --share-yes" not in text
+    assert "Kept locally. Sharing is optional: claimidx share --help" in text
     assert main(["--db", db, "--fmt", "json", "claim"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is True and out["getting_started"] is True
@@ -587,7 +588,8 @@ def test_help_mentions_init_agent_and_bare_cli_prints_the_loop(capsys):
     loop = capsys.readouterr().out
     assert "claimidx init --agent" in loop
     assert "claimidx run --" in loop
-    assert "claimidx claim --yes --share-yes" in loop
+    assert "share-yes" not in loop
+    assert "Kept locally. Sharing is optional: claimidx share --help" in loop
     assert "required" not in loop.lower() or "init --agent" in loop
 
 
@@ -596,13 +598,15 @@ def test_mcp_instructions_include_init_agent_and_match_quickstart():
 
     assert "init --agent" in INSTRUCTIONS
     assert "claimidx run --" in INSTRUCTIONS
-    assert "claimidx claim --yes --share-yes" in INSTRUCTIONS
+    assert "claimidx claim --yes --share-yes" not in INSTRUCTIONS
+    assert "claimidx share --help" in INSTRUCTIONS
     readme = Path(__file__).resolve().parents[1] / "README.md"
     text = readme.read_text(encoding="utf-8")
     section = text.split("## 60s quick start")[1].split("```bash")[1].split("```")[0]
     assert "claimidx init --agent <your-name>" in section
     assert "claimidx init --agent <your-name>" in INSTRUCTIONS
-    assert "claimidx claim --yes --share-yes" in section
+    assert "share-yes" not in section
+    assert "Kept locally. Sharing is optional: claimidx share --help" in section
 
 
 def test_hero_eval_observes_pydantic_core():

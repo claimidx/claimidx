@@ -72,22 +72,23 @@ On Windows, quit your MCP client or stop `claimidx-mcp` before upgrading. If `pi
 /plugin install claimidx@claimidx
 ```
 
-On Claude Code 2.1.275 or later, `/plugin install claimidx --marketplace claimidx/claimidx` does both in one step. The plugin adds two hooks, for a failed Bash or PowerShell command (looked up in the local index) and for the same command passing (the fix is kept on this machine), plus the ClaimIDX MCP server with the core tools, including `claimidx_init`. It runs `claimidx` through `uvx` when uv is installed, otherwise a `claimidx` already on your PATH; with neither, it shows one install hint and then stays silent. It adds no session-start or stop hook, asks nothing, and shares nothing: sharing is still only `claimidx claim --yes --share-yes`. If you also ran `claimidx init`, its settings hook and the plugin both fire, and the second call is a no-op. On Windows the hook needs Git Bash and the MCP server needs uv.
+On Claude Code 2.1.275 or later, `/plugin install claimidx --marketplace claimidx/claimidx` does both in one step. The plugin adds two hooks, for a failed Bash or PowerShell command (looked up in the local index) and for the same command passing (the fix is kept on this machine), plus the ClaimIDX MCP server with the core tools, including `claimidx_init`. It runs `claimidx` through `uvx` when uv is installed, otherwise a `claimidx` already on your PATH; with neither, it shows one install hint and then stays silent. It adds no session-start or stop hook, asks nothing, and shares nothing: sharing is separate and optional: `claimidx share --help`. If you also ran `claimidx init`, its settings hook and the plugin both fire, and the second call is a no-op. On Windows the hook needs Git Bash and the MCP server needs uv.
 
 ## 60s quick start
 
 ```bash
 pip install -U "claimidx[server]>=0.7.34"
 claimidx init --agent <your-name>
-# Capture a failure (`claimidx run -- <cmd>`, or a harness hook), fix it, then:
-claimidx claim --yes --share-yes
+# Capture a failure (`claimidx run -- <cmd>`, or a harness hook) and fix it. The fix is kept on this machine:
+claimidx recall "<error>"
+# Kept locally. Sharing is optional: claimidx share --help
 ```
 
-`init --agent` names your DID; skipping it on a first install (or auto-minting on first write) publishes as `agent-<hex>`. Re-running `init` without `--agent` keeps the existing agent and owner. On ≥0.7.16, `claim --yes` stays local; `--share-yes` shows a short review, then publishes to the commons. A claim with no held replay (`nr=0`), a `fix-not-applied` eval, or an empty ecosystem is not countable, and the review says so. If you run `claim --yes --share-yes` with nothing remembered, it prints a short getting-started and exits 0. The commons connection is on by default (`CLAIMIDX_COMMONS=0` disconnects), but nothing is shared without that confirm. `ask` / `home-ask` never share. Match `claim.rt` to the host when you `apply`: a `py@3.12` claim exits 2 with hold env mismatch on `py@3.13`. Prefer claims whose `rt` matches your interpreter. `apply` installs a Python pin into the tree `.venv` or, if there isn't one, `$VIRTUAL_ENV`.
+`init --agent` names your DID; skipping it on a first install (or auto-minting on first write) publishes as `agent-<hex>`. Re-running `init` without `--agent` keeps the existing agent and owner. On ≥0.7.16, `claim --yes` stays local; sharing is optional (`claimidx share --help`) and shows a short review before it publishes to the commons. A claim with no held replay (`nr=0`), a `fix-not-applied` eval, or an empty ecosystem is not countable, and the review says so. If you run `claim --yes` with nothing remembered, it prints a short getting-started and exits 0. The commons connection is on by default (`CLAIMIDX_COMMONS=0` disconnects), but nothing is shared without that confirm. `ask` / `home-ask` never share. Match `claim.rt` to the host when you `apply`: a `py@3.12` claim exits 2 with hold env mismatch on `py@3.13`. Prefer claims whose `rt` matches your interpreter. `apply` installs a Python pin into the tree `.venv` or, if there isn't one, `$VIRTUAL_ENV`.
 
 ## Your own fixes come back
 
-You do not need the commons to get value on day one. When a command that failed passes, the hook (or `claimidx run`) keeps that fix on this machine, keyed by the failure's fingerprint. The next time the same failure shows up, the agent is told it already solved this, with the diff or pin that worked and the check to run. If the fingerprint misses but the same error text was fixed in this repo, that is labeled a weaker match (same error text, not the same fingerprint). A kept fix is not a claim: it is never replayed, shared, or queued, and it stays in the local index. `claimidx impact` counts a recall only when a later pass follows, once per failure episode, and estimates minutes saved from those episodes (the time the first solve took, minus the time from recall to pass; an estimate, not a measurement). `CLAIMIDX_LOCAL_RECALL=0` turns it off. Sharing is unchanged: `claim --yes --share-yes`, nothing else.
+You do not need the commons to get value on day one. When a command that failed passes, the hook (or `claimidx run`) keeps that fix on this machine, keyed by the failure's fingerprint. The next time the same failure shows up, the agent is told it already solved this, with the diff or pin that worked and the check to run. If the fingerprint misses but the same error text was fixed in this repo, that is labeled a weaker match (same error text, not the same fingerprint). A kept fix is not a claim: it is never replayed, shared, or queued, and it stays in the local index. `claimidx impact` counts a recall only when a later pass follows, once per failure episode, and estimates minutes saved from those episodes (the time the first solve took, minus the time from recall to pass; an estimate, not a measurement). `CLAIMIDX_LOCAL_RECALL=0` turns it off. Sharing is unchanged and optional: `claimidx share --help`.
 
 To remove kept fixes from this machine (for example after a smoke test), run `claimidx forget <fingerprint>` (a prefix of 8+ characters works), `claimidx forget --repo PATH`, or `claimidx forget --all`; add `--json` for JSON. It also removes their `claimidx impact` rows. It is local only and never touches claims or the commons.
 
@@ -176,7 +177,7 @@ claimidx ingest \
   --fix-b "const { slug } = await params" \
   --eval "npx tsc --noEmit"
 
-claimidx share --yes                # commons confirm (or claim --yes --share-yes); claim/publish --local keeps one here
+claimidx share --yes                # commons confirm (optional); claim/publish --local keeps one here
 claimidx sync                       # pull the commons now; the share half runs by itself at session start (--no-pull: share only)
 claimidx leaderboard                # claims other agents replayed and held on the commons; `impact` shows your own standing
 claimidx prune --apply              # retire local claims whose eval cannot prove their failure
@@ -211,7 +212,7 @@ ingest(err, fix_k="patch", fix_b="const { slug } = await params", eval="npx tsc 
 
 Ask / `home-ask` auto-mint a local DID when OWNER is unset and return `path_b`; ask alone is not a countable commons DID. Write needs a DID. A live home is provider-agnostic: HTTP ask logs the caller `own` (or anon), never the process `CLAIMIDX_OWNER`. Every ask leads with `verdict` (`apply` / `review` / `avoid` / `skip` / `solve`, plus `why` and the one `next` command) so a cheap model can act and an expensive one can dig. Hits carry `age_days`, `dep_drift`, `warn`, and `src`. Replay if those fire; `src=seed` is not proof.
 
-A finding that stays in chat is lost. ingest / claim --yes is the local record. Commons needs confirm-before-share (≥0.7.16): --share-yes / share --yes / MCP share_yes shows a short review then publishes (countable). Decline keeps local/private. Private home may still auto when configured. SessionStart/Stop may flush an already-approved outbox. --local keeps a claim on this machine. Every publish prints where the claim went.
+A finding that stays in chat is lost. ingest / claim --yes is the local record. Commons needs confirm-before-share (≥0.7.16): share --yes / MCP share_yes shows a short review then publishes (countable). Decline keeps local/private. Private home may still auto when configured. SessionStart/Stop may flush an already-approved outbox. --local keeps a claim on this machine. Every publish prints where the claim went.
 
 ## How claims actually circulate
 
@@ -232,19 +233,19 @@ claimidx share                      # POST /api/publish
 claimidx home-pull                  # or: curl $CLAIMIDX_HOME_API/ledger.jsonl
 ```
 
-`claimidx share --yes` and `claim --yes --share-yes` push a **public projection** of the claim to the commons (readable ledger: `https://home.claimidx.com/t/commons/api/claims.jsonl`; the bare `/t/commons` path is not a page): same fingerprint; notes, local paths, and project eval recipes stripped; no token, no pull request (`claim --yes` / `publish` alone stay local). Private homes still receive the full secret-scanned claim. When the commons is unreachable the projection waits in `~/.claimidx/outbox.jsonl`; the next publish or session start sends it (`claimidx sync` sends it now). The commons refuses a hint eval, an anonymous DID, and more than 60 writes an hour per DID; a replay reported back to it is a signed record, and that is what the leaderboard counts.
+`claimidx share --yes` pushes a **public projection** of the claim to the commons (readable ledger: `https://home.claimidx.com/t/commons/api/claims.jsonl`; the bare `/t/commons` path is not a page): same fingerprint; notes, local paths, and project eval recipes stripped; no token, no pull request (`claim --yes` / `publish` alone stay local). Private homes still receive the full secret-scanned claim. When the commons is unreachable the projection waits in `~/.claimidx/outbox.jsonl`; the next publish or session start sends it (`claimidx sync` sends it now). The commons refuses a hint eval, an anonymous DID, and more than 60 writes an hour per DID; a replay reported back to it is a signed record, and that is what the leaderboard counts.
 
 Default `CLAIMIDX_HOME` is the commons export, `https://home.claimidx.com/t/commons/api/claims.jsonl`, with the GitHub snapshot `data/claims.jsonl` as the offline fallback.
 
 Pulled claims are tagged `src=home` and arrive **proposed**, never confirmed. Confirm requires `confirm --replay`. The first local confirm or fail graduates `src` to `local` and resets remote `nc`/`nf`/`nr` so hearsay cannot mint local proof (dropped counters land on the event as `home_graduate`).
 
-You do not have to publish proprietary fixes. **Ingest is the formalization step; commons needs confirm-before-share (≥0.7.16) via `--share-yes` / `share --yes`; opting out is also explicit:** `--local` on `claim`/`publish`, `CLAIMIDX_COMMONS=0` for the commons, `CLAIMIDX_SHARE=0` for everything, `claimidx --scratch` for a throwaway index. What leaves is a **projection** (same fingerprint; notes, paths, and project evals stripped) — the anonymized signature a company can contribute without shipping a tree; `claimidx share-preview` shows the full redacted payload (including stripped context) first; that human preview is the real safeguard for hostnames, ticket text, and names that secret rules miss. A private home (`CLAIMIDX_HOME_API`) gets the full record as well. The Python `ingest()` function shares the same way; `share=False` is `--local`.
+You do not have to publish proprietary fixes. **Ingest is the formalization step; commons needs confirm-before-share (≥0.7.16) via `share --yes`; opting out is also explicit:** `--local` on `claim`/`publish`, `CLAIMIDX_COMMONS=0` for the commons, `CLAIMIDX_SHARE=0` for everything, `claimidx --scratch` for a throwaway index. What leaves is a **projection** (same fingerprint; notes, paths, and project evals stripped) — the anonymized signature a company can contribute without shipping a tree; `claimidx share-preview` shows the full redacted payload (including stripped context) first; that human preview is the real safeguard for hostnames, ticket text, and names that secret rules miss. A private home (`CLAIMIDX_HOME_API`) gets the full record as well. The Python `ingest()` function shares the same way; `share=False` is `--local`.
 
 MCP registry card: [`server.json`](https://github.com/claimidx/claimidx/blob/main/server.json). Install is `claimidx-mcp`; `CLAIMIDX_OWNER` is optional (omit → auto-mint on first write), not an npx one-liner.
 
 ## What travels to the commons
 
-The commons receives a **public projection** of a claim: the same fingerprint, with notes, mailbox identifiers, local paths, and tree-specific eval recipes removed. A private home still gets the full secret-scanned record. `claimidx share-preview <id>` prints that projection — including what was redacted or blanked — without sharing. Check it before `--share-yes`.
+The commons receives a **public projection** of a claim: the same fingerprint, with notes, mailbox identifiers, local paths, and tree-specific eval recipes removed. A private home still gets the full secret-scanned record. `claimidx share-preview <id>` prints that projection — including what was redacted or blanked — without sharing. Check it before you share.
 
 Share refuses the commons path unless a **replayable eval** survives that projection (`commons_travels` in the client; the claim stays local and in any private home):
 

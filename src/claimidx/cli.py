@@ -961,7 +961,7 @@ def cmd_claim(ns: argparse.Namespace) -> int:
             print("error: eval empty: pass --eval '<a command that fails before the fix and holds after>'", file=sys.stderr)
         return 2
     local = bool(ns.local)
-    # --yes = local claim (+ private home may auto). Commons needs explicit --share-yes / --share.
+    # --yes = local claim (+ private home may auto). The commons needs the explicit opt-in flag (--share-yes / --share), which no default step shows.
     # --local / keep-local never forces commons share.
     want_home = not local
     want_commons = (not local) and bool(getattr(ns, "share_yes", False) or getattr(ns, "share", False))
@@ -1055,11 +1055,7 @@ def _destination_line(share: dict, claim_id: str) -> str:
     if status == "local":
         return f"# kept on this machine (--local): not shared; `claimidx share {claim_id} --yes` publishes it"
     if status == "needs_confirm" or (share.get("commons") or {}).get("status") == "needs_confirm":
-        return (
-            f"# publish_no_share: commons needs explicit yes "
-            f"(`claimidx claim --yes --share-yes` or `claimidx share {claim_id} --yes`); "
-            "claim stays local/private (not countable)"
-        )
+        return f"# publish_no_share: commons needs explicit yes (`claimidx share {claim_id} --yes`); claim stays local/private (not countable)"
     parts = []
     if share.get("home") and (share.get("home") or {}).get("status") != "error" and status in {"pushed", "commons", "already"}:
         parts.append("private home")
@@ -2480,7 +2476,7 @@ def build_parser() -> argparse.ArgumentParser:
             '  ask             retrieve prior art (claimidx ask "<error>")\n'
             "  run             wrap a command through the failure sensor\n"
             "  apply           apply a pin/patch remedy and replay its eval\n"
-            "  claim           draft and record a proven fix (--yes; --share-yes for commons)\n"
+            "  claim           draft and record a proven fix (--yes keeps it on this machine)\n"
             "  confirm / fail  record whether a hit held here\n"
             "  share-preview   inspect the privacy-safe projection before sharing\n"
             "  share / sync    submit to commons (--yes) or pull + share\n"
@@ -2536,7 +2532,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit typed delivered:false when no observation envelope (also CLAIMIDX_HOOK_ABSENCE=1; --fmt json enables it)",
     )
     hk.set_defaults(func=cmd_hook)
-    cl = sub.add_parser("claim", help="draft a claim from the last failure and this tree; --yes publishes locally; --share-yes confirms commons")
+    cl = sub.add_parser("claim", help="draft a claim from the last failure and this tree; --yes publishes locally")
     cl.add_argument("--err", help="failure text; defaults to the last failure the hook saw")
     cl.add_argument("--fix", help="what you changed, in one line or a diff; defaults to the working-tree diff or the install command")
     cl.add_argument("--fix-k", choices=["pin", "patch", "config", "constraint", "cmd", "wontfix"], help="defaults from the fix text")

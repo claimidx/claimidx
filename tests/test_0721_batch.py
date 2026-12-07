@@ -165,7 +165,7 @@ def test_board_render_has_no_apply_text():
         {"days": 30, "authors": [{"rank": 1, "own": "did:claimidx:x", "standing": 2, "holds": 2, "verifiers": 1, "claims": 1}], "verifiers": []},
     ):
         text = render_board(board, own="did:claimidx:agent-a")
-        assert "apply" not in text and "--yes" not in text.replace("claim --yes --share-yes", "")
+        assert "apply" not in text and "--yes" not in text
 
 
 # --- 6: inspector links do not 404 ------------------------------------------------------

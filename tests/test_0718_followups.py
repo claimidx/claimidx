@@ -53,10 +53,10 @@ def test_nudges_point_at_the_sharing_command(monkeypatch):
     from claimidx import board, hook, match, runwrap
     from claimidx.hook import SENSOR_KEPT_LINE, _record_claim_hint, sensor_verdict_line
 
-    # Explicit ask/board copy still names the sharing command. Hook and run output do not.
+    # 0.7.35: no default or suggested step shows --share-yes anywhere in the CLI-facing modules.
     for mod in (match, board):
         src = Path(mod.__file__).read_text(encoding="utf-8")
-        assert "claim --yes --share-yes" in src, mod.__name__
+        assert "share-yes" not in src, mod.__name__
         assert "claim --yes so the next agent skips this" not in src, mod.__name__
     for mod in (hook, runwrap):
         src = Path(mod.__file__).read_text(encoding="utf-8")

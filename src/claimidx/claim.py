@@ -233,11 +233,18 @@ GETTING_STARTED_HINT = (
     "no failure is remembered yet, so there is nothing to claim.\n"
     "1. claimidx init --agent <your-name>   # name your DID (skip if you already did)\n"
     "2. claimidx run -- <command>           # capture a failure (a hook also remembers it)\n"
-    "3. fix it, then: claimidx claim --yes --share-yes"
+    '3. fix it and run the command again: the fix is kept on this machine, and claimidx recall "<error>" shows it when the failure returns\n'
+    "Kept locally. Sharing is optional: claimidx share --help"
 )
 
 
-QUICKSTART_LOOP = "The loop, short form:\n  claimidx init --agent <your-name>\n  claimidx run -- <cmd>\n  claimidx claim --yes --share-yes\n"
+QUICKSTART_LOOP = (
+    "The loop, short form:\n"
+    "  claimidx init --agent <your-name>\n"
+    "  claimidx run -- <cmd>        # a failure is looked up; the fix that makes it pass is kept on this machine\n"
+    '  claimidx recall "<error>"    # your kept fix, when the same failure comes back\n'
+    "Kept locally. Sharing is optional: claimidx share --help\n"
+)
 
 
 def getting_started() -> dict[str, Any]:
