@@ -74,7 +74,9 @@ COPIES = {
     "AGENTS.md": ("docs/AGENTS.md", "src/claimidx/data/AGENTS.md"),
     "PROTOCOL.md": ("src/claimidx/data/PROTOCOL.md", "docs/PROTOCOL.md"),
     "SECURITY.md": ("docs/SECURITY.md",),
-    "llms.txt": ("docs/llms.txt",),
+    # docs/.well-known/llms.txt is the same document: the site serves it at /.well-known/llms.txt, and a hand-kept
+    # copy had drifted (old intro, `--share-yes` in the first line).
+    "llms.txt": ("docs/llms.txt", "docs/.well-known/llms.txt"),
     "ai.txt": ("docs/ai.txt", "docs/.well-known/ai.txt"),
     "server.json": ("docs/server.json",),
     ".well-known/agent-card.json": ("docs/.well-known/agent-card.json",),
@@ -110,6 +112,8 @@ VERSION_STAMPS: tuple[tuple[str, str], ...] = (
     ("a2a/agent-card.json", _JSON_VERSION),
     ("ai.txt", r"(?m)^version: (\S+)$"),
     ("llms.txt", r"Use (\d+\.\d+\.\d+)\+"),
+    # The install pins in llms.txt were not stamped (only "Use X+" was), so two of them stayed on 0.7.31.
+    ("llms.txt", r"claimidx\[server\]>=(\d+\.\d+\.\d+)"),
     ("docs/ARCHITECTURE.md", r"(?m)^## Current \(v([^)]+)\)"),
     # Claude Code plugin: its manifest version and the minimum package its launchers ask uvx for.
     ("plugins/claimidx/.claude-plugin/plugin.json", _JSON_VERSION),
