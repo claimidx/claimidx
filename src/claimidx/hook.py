@@ -719,6 +719,12 @@ def success_nudge(raw: str, store) -> str | None:
     except Exception:
         kept = None
     rec["nudged"] = True
+    try:
+        from .localfix import end_episode
+
+        end_episode(cmd, str(rec.get("cwd") or ctx.get("cwd") or ""))
+    except Exception:
+        pass
     if from_pending:
         clear_pending(cmd)  # last_failure belongs to another command now: leave it alone
     else:

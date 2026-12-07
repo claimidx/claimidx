@@ -370,7 +370,15 @@ def cmd_hook(ns: argparse.Namespace) -> int:
     try:
         from .localfix import recall_fp
 
-        recalled = recall_fp(store, q["fp"], err=err, cwd=ctx.get("cwd") or None, prev=prev, env=q)
+        recalled = recall_fp(
+            store,
+            q["fp"],
+            err=err,
+            cwd=ctx.get("cwd") or None,
+            prev=prev,
+            env=q,
+            command=ctx.get("command") or "",
+        )
     except Exception:
         recalled = None
     remember_failure(
@@ -384,14 +392,10 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         extra=_hook_failure_extra(raw, ctx, _episode_extra(prev, q["fp"], recalled)),
     )
     recall_text = ""
-    if recalled and not recalled["repeat"]:
-        from .localfix import format_recall
+    if recalled:
+        from .localfix import recall_text_for
 
-        recall_text = format_recall(recalled)
-    elif recalled:
-        from .localfix import REPEAT_NOTE
-
-        recall_text = REPEAT_NOTE  # already recalled this episode: never fall through to "Miss" / "no prior art"
+        recall_text = recall_text_for(recalled)  # may be "" (silent); still blocks the "Miss" / "no prior art" line
     loop_entry = None
     try:
         from .hook import extract_hook_exit
@@ -435,8 +439,8 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         from .hook import sensor_verdict_line
 
         v = verdict_for(q, [])
-        if recall_text:
-            # A local recall is the answer; do not also say this was a miss / no prior art.
+        if recalled is not None:
+            # A local recall is the answer; do not also say this was a miss / no prior art (silent when capped).
             miss = recall_text
         else:
             miss = (
@@ -446,9 +450,11 @@ def cmd_hook(ns: argparse.Namespace) -> int:
             )
         brief = take_pending_brief()
         if brief:
-            miss = brief + "\n" + miss
+            miss = (brief + "\n" + miss) if miss else brief
         if loop_note:
-            miss = miss + "\n" + loop_note
+            miss = (miss + "\n" + loop_note) if miss else loop_note
+        if not miss:
+            return 0  # silent under the cap, nothing else to say
         if event:
             print(claude_context(event, miss))
         else:
@@ -485,6 +491,8 @@ def cmd_hook(ns: argparse.Namespace) -> int:
         brief = take_pending_brief()
         if recall_text:
             body = recall_text + "\n" + body
+        elif recalled is not None:
+            pass  # silent under the cap: the claim hit text is enough; no Miss either
         if brief:
             body = brief + "\n" + body
         if loop_note:
