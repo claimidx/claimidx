@@ -100,6 +100,8 @@ claimidx sync-private preview                                          # exactly
 claimidx sync-private run                                              # send yours, receive theirs
 ```
 
+On Windows PowerShell 5.1 a pipe is UTF-16; `join` reads that, a UTF-8 BOM and CRLF, so `Get-Content code.txt | claimidx sync-private join - --folder ...` works. `--code-file code.txt` or passing the code as the argument (`claimidx sync-private join <code> --folder ...`) work in every shell.
+
 The folder only holds AES-256-GCM ciphertext under opaque file names; a file that fails to decrypt or authenticate is ignored. Absolute paths never travel (only the directory name), secret-shaped fix text is not sent or accepted, and a repo with a `.claimidx-nosync` file at its root is skipped. A recall of a synced fix names the machine it came from. `claimidx sync-private rotate` issues a new key (other machines join again); `claimidx sync-private off` turns it off on that machine and forgets the key, and your local fixes stay.
 
 Every host on one machine reads and writes the same local index (`~/.claimidx/index.sqlite`, or `$CLAIMIDX_DB`), so a fix kept in one comes back in another:

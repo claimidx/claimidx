@@ -83,3 +83,24 @@ def test_bad_input_still_fails_cleanly(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", _stdin(tampered.encode()))
     assert main(["sync-private", "join", "-", "--folder", str(shared)]) == 2
     assert not privsync.enabled()
+
+
+@pytest.mark.parametrize("enc", ["utf-16", "utf-8-sig", "utf-16-le"])
+def test_a_real_process_reads_the_code_piped_in_by_a_windows_shell(enc, tmp_path):
+    """The PowerShell 5.1 case, through a real pipe: `Get-Content code.txt | claimidx sync-private join -`."""
+    import os
+    import subprocess
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    env = {**os.environ, "CLAIMIDX_CONFIG": str(tmp_path / "config.json"), "CLAIMIDX_HOME": str(tmp_path / "home")}
+    res = subprocess.run(
+        [sys.executable, "-m", "claimidx", "sync-private", "join", "-", "--folder", str(shared), "--machine", "hub"],
+        input=(CODE + "\r\n").encode(enc),
+        capture_output=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    assert b"private-sync on for this machine" in res.stdout
