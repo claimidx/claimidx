@@ -210,7 +210,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
             "and writes an ask event (auto-mints a local DID when OWNER unset). Returns path_b: ask alone is not a countable "
-            "commons DID — when path_b.countable is false, path_b.next is claimidx share --help (sharing is optional; claim --yes alone stays local, publish_no_share). "
+            "commons DID — when path_b.countable is false, path_b.next is always the bare command `claimidx share --help` (sharing is optional; claim --yes alone stays local), and after a local claim path_b.why carries `Kept locally. Sharing is optional: claimidx share --help`. "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
             "failure hook that hands you raw tool output. "
@@ -412,7 +412,7 @@ TOOLS: list[dict[str, Any]] = [
             "to ingest the draft and prove it: by default fix_b is applied in a fresh clone of HEAD (the clean room) and the "
             "eval replayed there through the gate; only that hold mints nr, and `clean_room` says what happened (a fix that "
             "does not apply, or an eval that already held before it, records nothing). yes=true publishes locally (private home may auto); "
-            "commons requires share_yes=true after a short review in the result (countable path). local=true keeps one here. "
+            "commons requires share_yes=true after a short review in the result (countable path). local=true keeps one here. A claim that stays local returns share.hint `Kept locally. Sharing is optional: claimidx share --help`. "
             "Otherwise `replay.reason` and `replay.suggest` say what to fix. Review the draft before yes: a wrong fix_b is worse than none."
         ),
         "inputSchema": {

@@ -20,6 +20,8 @@ INSTALL_MIN = __version__
 INSTALL_CMD = f'pip install -U "claimidx[server]>={INSTALL_MIN}"'
 # Sharing is optional and opt-in: the suggested step only points at its help; no default step shows the confirm flag.
 SHARE_CMD = "claimidx share --help"
+# The one line shown after a claim is kept locally. Byte-identical to hook.SENSOR_KEPT_LINE (a test pins both).
+KEPT_LINE = "Kept locally. Sharing is optional: claimidx share --help"
 
 
 def _ts(raw: str | None) -> datetime | None:
@@ -461,17 +463,17 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
 
     Ask may auto-mint a local DID; that is not a countable commons DID until a
     live share (commons-push / share-explicit / home-push). Local publish alone
-    is publish_no_share — `next` is `claimidx share <id> --yes` for the newest local claim. Otherwise
-    `next` is `claimidx share --help` (sharing is optional; the explicit commons confirm
-    comes after a short review). No hold codes, no invites: `next` only ever names the user's
-    own claim/share step.
+    is publish_no_share: `why` carries the line `Kept locally. Sharing is optional: claimidx share --help`
+    and `claim_id` names the newest local claim. `next` is always the bare command `claimidx share --help`
+    (sharing is optional; the explicit commons confirm comes after a short review), never a command that
+    publishes. No hold codes, no invites: `next` only ever names the user's own claim/share step.
     """
     did = (actor or "").strip()
     minted = bool(did) and did.startswith("did:") and did not in _FUNNEL_EXCLUDED
     held = False
     published = False
     shared = False
-    last_published = ""  # newest local publish: the claim `share <id> --yes` should name
+    last_published = ""  # newest local publish: reported as claim_id
     if minted and store is not None:
         for ev in store.events(limit=500, actor=did):  # newest first
             kind = ev.get("kind") or ""
@@ -522,12 +524,10 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
             out["why"] = "shared claim is not countable: it has no held replay (nr) or no ecosystem (empty or other)"
             out["next"] = f"after a fix that holds: {SHARE_CMD}"
         elif published and not shared:
-            out["why"] = "publish_no_share: local claim is not a countable commons DID until share <id> --yes"
+            out["why"] = f"publish_no_share: the claim is not a countable commons DID. {KEPT_LINE}"
             if last_published:
                 out["claim_id"] = last_published
-                out["next"] = f"claimidx share {last_published} --yes"
-            else:
-                out["next"] = "claimidx share --yes"
+            out["next"] = SHARE_CMD
         elif held and not published:
             out["why"] = "hold alone is not a countable commons DID — sharing is optional: claimidx share --help"
             out["next"] = SHARE_CMD

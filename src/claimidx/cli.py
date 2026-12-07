@@ -596,7 +596,13 @@ def cmd_publish(ns: argparse.Namespace) -> int:
         print(json.dumps(payload, default=str))
     else:
         print(_dumps(claim, ns.fmt))
-        print(_destination_line(shared or {}, claim.id), file=sys.stderr)
+        sys.stdout.flush()
+        dest = _destination_line(shared or {}, claim.id)
+        print(dest, file=sys.stderr)
+        if _kept_locally(dest):
+            from .impact import KEPT_LINE
+
+            print(KEPT_LINE, file=sys.stderr)  # last line, once
     return 0
 
 
@@ -1011,18 +1017,24 @@ def cmd_claim(ns: argparse.Namespace) -> int:
             if room.get("recorded"):
                 tail += " (proven in a clean clone)"
             print(f"{out['id']} {out.get('fp', '')[:16]}{tail}")
+            sys.stdout.flush()  # piped 2>&1: the id line must precede the stderr lines, so the output ends on the Kept line
             for w in out.get("warn") or []:
                 print(f"warn {w}", file=sys.stderr)
-            print(_destination_line(out.get("share") or {}, out["id"]), file=sys.stderr)
+            destination = _destination_line(out.get("share") or {}, out["id"])
+            print(destination, file=sys.stderr)
             if (out.get("commons") or {}).get("status") == "disabled":
                 print(f"# commons disabled: {out['commons']['reason']}", file=sys.stderr)
             # status "scratch": _destination_line already said it once.
             path_b = out.get("path_b") or {}
-            line = _path_b_line(path_b)
+            line = _path_b_line(path_b, drop_kept_next=True)
             if line:
                 print(line, file=sys.stderr)
             if rp.get("suggest", {}).get("eval"):
                 print(f"suggest eval: {rp['suggest']['eval']}", file=sys.stderr)
+            if _kept_locally(destination) and not path_b.get("scratch"):
+                from .impact import KEPT_LINE
+
+                print(KEPT_LINE, file=sys.stderr)  # last line, once
     return 0 if out.get("ok") else 2
 
 
@@ -1033,16 +1045,30 @@ def _stamp_counts(store, out: dict) -> None:
     stamp_counts(store, out)
 
 
-def _path_b_line(path_b: dict) -> str:
-    """One stderr line for Path B status and the next claim/share step."""
+def _path_b_line(path_b: dict, *, drop_kept_next: bool = False) -> str:
+    """One stderr line for Path B status and the next claim/share step.
+
+    The Kept line is printed once, as the last line of `claim`, never inside this line: it is cut from
+    `why` here. `drop_kept_next` also drops the `next:` tail when `why` carried it (the Kept line already
+    names `claimidx share --help`).
+    """
     if not path_b or path_b.get("scratch"):
         return ""  # --scratch: the destination line already says scratch claims can't be shared
+    from .impact import KEPT_LINE
+
     flag = "true" if path_b.get("countable") else "false"
-    why = path_b.get("why") or ""
+    raw = path_b.get("why") or ""
+    had_kept = KEPT_LINE in raw
+    why = raw.replace(KEPT_LINE, "").strip()
     nxt = path_b.get("next") or ""
-    if not nxt:
+    if not nxt or (drop_kept_next and had_kept):
         return f"# path_b countable={flag} — {why}"
     return f"# path_b countable={flag} — {why}; next: {nxt}"
+
+
+def _kept_locally(destination: str) -> bool:
+    """True when a claim's destination line says it stayed on this machine (so the Kept line is true)."""
+    return destination.startswith(("# kept on this machine", "# publish_no_share"))
 
 
 def _destination_line(share: dict, claim_id: str) -> str:
@@ -1053,9 +1079,9 @@ def _destination_line(share: dict, claim_id: str) -> str:
         return f"# scratch: {SCRATCH_NO_SHARE}"
     status = share.get("status")
     if status == "local":
-        return f"# kept on this machine (--local): not shared; `claimidx share {claim_id} --yes` publishes it"
+        return "# kept on this machine (--local): not shared"
     if status == "needs_confirm" or (share.get("commons") or {}).get("status") == "needs_confirm":
-        return f"# publish_no_share: commons needs explicit yes (`claimidx share {claim_id} --yes`); claim stays local/private (not countable)"
+        return "# publish_no_share: the commons share was not confirmed; the claim stays local/private (not countable)"
     parts = []
     if share.get("home") and (share.get("home") or {}).get("status") != "error" and status in {"pushed", "commons", "already"}:
         parts.append("private home")
@@ -2649,7 +2675,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--yes", "-y", action="store_true", help="execute the plan")
     ap.add_argument("--trust-eval", action="store_true", help="also run a non-portable eval from a claim not published here")
     ap.set_defaults(func=cmd_apply)
-    pub = sub.add_parser("publish", help="write a claim from every field you hold; records it locally like claim --yes (commons needs share <id> --yes)")
+    pub = sub.add_parser(
+        "publish", help="write a claim from every field you hold; records it locally like claim --yes (sharing is optional: claimidx share --help)"
+    )
     _claim_write_args(pub)
     pub.set_defaults(func=cmd_publish)
     c = sub.add_parser("confirm", help="record that a claim's fix held here; --replay runs its eval first")
