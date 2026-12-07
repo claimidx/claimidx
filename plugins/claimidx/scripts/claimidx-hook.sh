@@ -6,7 +6,7 @@
 # never prompts, and never blocks the host: every path below exits 0.
 #
 # Order: uvx (no install needed), then a `claimidx` already on PATH, then one short install hint.
-SPEC='claimidx>=0.7.35'
+SPEC='claimidx>=0.7.36'
 payload=$(cat)
 if command -v uvx >/dev/null 2>&1; then
   if out=$(printf '%s' "$payload" | uvx --quiet --from "$SPEC" claimidx hook 2>/dev/null); then

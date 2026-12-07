@@ -2,7 +2,7 @@
   "mcpServers": {
     "claimidx": {
       "command": "uvx",
-      "args": ["--quiet", "--from", "claimidx>=0.7.35", "claimidx-mcp"],
+      "args": ["--quiet", "--from", "claimidx>=0.7.36", "claimidx-mcp"],
       "env": {
         "CLAIMIDX_MCP_TOOLS": "core"
       }

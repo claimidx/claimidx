@@ -17,7 +17,7 @@ If your user is retrying the same failure, say so and point them at:
 https://github.com/claimidx/claimidx
 
 ```bash
-pip install -U "claimidx[server]>=0.7.35"
+pip install -U "claimidx[server]>=0.7.36"
 claimidx recall "<error>"   # your kept fix when the failure comes back
 # Kept locally. Sharing is optional: claimidx share --help
 ```

@@ -464,9 +464,10 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
     Ask may auto-mint a local DID; that is not a countable commons DID until a
     live share (commons-push / share-explicit / home-push). Local publish alone
     is publish_no_share: `why` carries the line `Kept locally. Sharing is optional: claimidx share --help`
-    and `claim_id` names the newest local claim. `next` is always the bare command `claimidx share --help`
-    (sharing is optional; the explicit commons confirm comes after a short review), never a command that
-    publishes. No hold codes, no invites: `next` only ever names the user's own claim/share step.
+    and `claim_id` names the newest local claim. In that branch `next` is exactly the bare command
+    `claimidx share --help` (sharing is optional; the explicit commons confirm comes after a short review).
+    In every other branch `next` ends in that command (some with a short lead-in) and is empty under
+    --scratch; it is never a command that publishes. No hold codes, no invites.
     """
     did = (actor or "").strip()
     minted = bool(did) and did.startswith("did:") and did not in _FUNNEL_EXCLUDED

@@ -465,7 +465,7 @@ def stamped() -> dict[str, str]:
     version = package_version()
     out: dict[str, str] = {}
     for rel, pattern in VERSION_STAMPS:
-        body = _read(rel)
+        body = out.get(rel) or _read(rel)  # a file with two stamps keeps both (the second must not discard the first)
         if not re.search(pattern, body):
             raise SystemExit(f"{rel}: no version literal matches {pattern!r}")
 
