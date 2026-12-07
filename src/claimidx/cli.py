@@ -1176,7 +1176,25 @@ def _read_join_code(ns: argparse.Namespace) -> str:
         if not code.strip():
             raise ps.SyncError("no join code on stdin (pipe it in, or use --code-file FILE)")
         return code
-    return ps.extract_code(ns.code)
+    code = ps.extract_code(ns.code)
+    if not code.startswith(ps.CODE_PREFIX) and _looks_like_a_file(code):
+        arg = f'"{code}"' if any(c.isspace() for c in code) else code
+        folder = str(getattr(ns, "folder", None) or "DIR")
+        folder_arg = f'"{folder}"' if any(c.isspace() for c in str(folder)) else folder
+        raise ps.SyncError(f"`{code}` is a file, not a join code. Did you mean: claimidx sync-private join --code-file {arg} --folder {folder_arg}")
+    return code
+
+
+def _looks_like_a_file(text: str) -> bool:
+    """A join argument that names a file (it exists) or is shaped like a path, so it is not a mistyped code."""
+    if not text or "\n" in text:
+        return False
+    if "/" in text or "\\" in text or text.lower().endswith((".txt", ".code")):
+        return True
+    try:
+        return Path(text).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def cmd_sync_private(ns: argparse.Namespace) -> int:
