@@ -152,3 +152,11 @@ def test_run_path_uses_the_same_rule(tmp_path):
     out = after_run(store, ["python", "app.py"], 0, "ok\n", cwd=str(tree), emit=False)
     assert out.get("nudge") is True
     assert (env.last_failure() or {}).get("command") == "python other.py"
+
+
+def test_a_consumed_failure_is_not_pending_any_more(tmp_path):
+    """`claim --yes` and a held `apply` forget the failure; its pending entry goes with it (no late "fixed")."""
+    env.remember_failure(ERR, command="python app.py", cwd=str(tmp_path), fp="f" * 24)
+    assert env.pending_failure("python app.py") is not None
+    env.forget_failure()
+    assert env.pending_failure("python app.py") is None and env.last_failure() is None

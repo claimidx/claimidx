@@ -634,6 +634,13 @@ def captured_interpreter_for(claim_id: str = "", store=None, *, fp: str = "") ->
 
 
 def forget_failure() -> None:
+    """The remembered failure was consumed (claimed or applied and held): drop it, and its pending entry."""
+    try:
+        rec = json.loads(last_failure_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = None
+    if isinstance(rec, dict) and rec.get("command"):
+        clear_pending(str(rec.get("command") or ""))
     try:
         last_failure_path().unlink()
     except OSError:
