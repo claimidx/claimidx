@@ -288,7 +288,9 @@ def require_identity(own: str, src: str = "local") -> None:
         return
     did = (own or "").strip()
     if not did or did in {"did:claimidx:anon", "anon"}:
-        raise PolicyError("anonymous writes refused; set CLAIMIDX_OWNER to a DID (did:claimidx:…)")
+        from .team import INIT_COMMAND_HINT
+
+        raise PolicyError(f"anonymous writes refused; {INIT_COMMAND_HINT}")
     if not did.startswith("did:"):
         raise PolicyError("owner must be a DID (did:claimidx:…)")
 

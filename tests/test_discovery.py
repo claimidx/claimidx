@@ -826,11 +826,13 @@ def test_mcp_server_card_lists_prompts_and_resources():
         assert listed_r == resource_uris, f"{rel} resources: missing={sorted(resource_uris - listed_r)} extra={sorted(listed_r - resource_uris)}"
 
 
-def test_api_version_matches_package():
+def test_api_version_matches_package(tmp_path):
     from claimidx import __version__
     from claimidx.api import create_app
 
-    assert create_app().version == __version__
+    # 0.7.37 (I): Store() with no path is ~/.claimidx/index.sqlite; on a CI runner (no ~/.claimidx yet) this
+    # created an empty real index and tripped the conftest real-index guard. Use the isolated tmp dir.
+    assert create_app(str(tmp_path / "index.sqlite")).version == __version__
 
 
 def test_discovery_cards_match_package_version():

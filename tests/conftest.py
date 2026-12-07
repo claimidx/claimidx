@@ -27,6 +27,62 @@ for _key in list(os.environ):
         del os.environ[_key]
 
 
+# 0.7.37 (E): fail the run if the operator's real index changes while tests run (an identity minted into it, a
+# claim written to it). Captured at import, before any test moves HOME. Read-only; other processes on the
+# machine (real hooks) may add ask events, so only inits, distinct actors and claims are compared.
+def _account_home() -> str:
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_dir  # the account's real home, even when HOME is a throwaway dir
+    except Exception:
+        return os.environ.get("USERPROFILE") or os.path.expanduser("~")
+
+
+_REAL_INDEXES = sorted({str(Path(_account_home()) / ".claimidx" / "index.sqlite"), "/home/box/.claimidx/index.sqlite"})
+
+
+def _real_index_snapshot() -> dict[str, tuple]:
+    import sqlite3
+
+    out: dict[str, tuple] = {}
+    for path in _REAL_INDEXES:
+        if not os.path.exists(path):
+            out[path] = ("absent",)
+            continue
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            try:
+                inits = con.execute("SELECT COUNT(*) FROM events WHERE kind = 'init'").fetchone()[0]
+                actors = con.execute("SELECT COUNT(DISTINCT actor) FROM events").fetchone()[0]
+                claims = con.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
+            finally:
+                con.close()
+            out[path] = (inits, actors, claims)
+        except Exception as e:  # unreadable or locked: do not fail the run on the guard itself
+            out[path] = ("unreadable", type(e).__name__)
+    return out
+
+
+def pytest_sessionstart(session):
+    session.config._claimidx_real_index = _real_index_snapshot()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    before = getattr(session.config, "_claimidx_real_index", None)
+    if before is None or os.environ.get("CLAIMIDX_REAL_INDEX_GUARD") == "0":
+        return
+    after = _real_index_snapshot()
+    changed = {
+        p: (before.get(p), after.get(p)) for p in after if before.get(p) != after.get(p) and "unreadable" not in (before.get(p) or ()) + (after.get(p) or ())
+    }
+    if changed:
+        import sys
+
+        print(f"\nREAL INDEX CHANGED DURING TESTS (inits, actors, claims): {changed}", file=sys.stderr)
+        session.exitstatus = 1
+
+
 @pytest.fixture(autouse=True)
 def isolate_claimidx(tmp_path, monkeypatch):
     """Keep tests off the operator's ~/.claimidx config, last-failure store, and live home API.

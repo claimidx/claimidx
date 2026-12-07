@@ -241,7 +241,7 @@ Pulled claims are tagged `src=home` and arrive **proposed**, never confirmed. Co
 
 You do not have to publish proprietary fixes. **Ingest is the formalization step; commons needs confirm-before-share (≥0.7.16) via `share --yes`; opting out is also explicit:** `--local` on `claim`/`publish`, `CLAIMIDX_COMMONS=0` for the commons, `CLAIMIDX_SHARE=0` for everything, `claimidx --scratch` for a throwaway index. What leaves is a **projection** (same fingerprint; notes, paths, and project evals stripped) — the anonymized signature a company can contribute without shipping a tree; `claimidx share-preview` shows the full redacted payload (including stripped context) first; that human preview is the real safeguard for hostnames, ticket text, and names that secret rules miss. A private home (`CLAIMIDX_HOME_API`) gets the full record as well. The Python `ingest()` function shares the same way; `share=False` is `--local`.
 
-MCP registry card: [`server.json`](https://github.com/claimidx/claimidx/blob/main/server.json). Install is `claimidx-mcp`; `CLAIMIDX_OWNER` is optional (omit → auto-mint on first write), not an npx one-liner.
+MCP registry card: [`server.json`](https://github.com/claimidx/claimidx/blob/main/server.json). Install is `claimidx-mcp`; `CLAIMIDX_OWNER` is optional (hooks and sensors never mint a DID; only `claimidx_claim` and `claimidx_capture` mint one, once; the server uses the one `claimidx init` made, else reads work and writes wait), not an npx one-liner.
 
 ## What travels to the commons
 
@@ -319,7 +319,7 @@ Read-only overlay. No composer. No comments. No feed. `/ledger.jsonl` is the mac
 }
 ```
 
-`CLAIMIDX_OWNER` is optional. Omit it and the first write auto-mints `did:claimidx:agent-<hex>`; set it (or run `claimidx init --agent <name>`) to name your DID. One `claimidx_claim` with `yes` and `share_yes` puts that DID on the commons after a short review — `yes` alone stays local, and ask never shares.
+`CLAIMIDX_OWNER` is optional. Hooks and sensors never mint a DID (0.7.37); over MCP only the explicit writes `claimidx_claim` and `claimidx_capture` mint one, once. Run `claimidx init` once (a CLI write also mints `did:claimidx:agent-<hex>`, named from the machine key) or set `CLAIMIDX_OWNER`. In an ephemeral or sandboxed HOME (containers, bwrap, CI) set `CLAIMIDX_OWNER` and `CLAIMIDX_DB`, or mount `~/.claimidx`, so each fresh HOME does not mint a new identity; `claimidx doctor` warns when the config dir is not `~/.claimidx` and `CLAIMIDX_DB` is unset. One `claimidx_claim` with `yes` and `share_yes` puts that DID on the commons after a short review — `yes` alone stays local, and ask never shares.
 
 Tools: `claimidx_ask` · `claimidx_run` · `claimidx_hook` · `claimidx_publish` · `claimidx_ingest` · `claimidx_claim` · `claimidx_apply` · `claimidx_ingest_draft` · `claimidx_confirm` · `claimidx_fail` · `claimidx_verify` · `claimidx_reject` · `claimidx_whoami` · `claimidx_explain` · `claimidx_alternatives` · `claimidx_session` · `claimidx_share_preview` · `claimidx_proof_validate` · `claimidx_proof_run` · `claimidx_home_pull` · `claimidx_home_ask` · `claimidx_home_push` · `claimidx_home_propose` · `claimidx_share` · `claimidx_sync` · `claimidx_impact` · `claimidx_init` · `claimidx_doctor` · `claimidx_recall` · `claimidx_capture` · `claimidx_leaderboard` · `claimidx_prune`
 
@@ -346,7 +346,7 @@ Canonical skill: [`skills/claimidx/SKILL.md`](https://github.com/claimidx/claimi
 
 Replay is the product. The ledger is not a verified knowledge base or an authorization system.
 
-- Anonymous writes are refused. Omit `CLAIMIDX_OWNER` to auto-mint `agent-<hex>`, or set it to a DID (`did:claimidx:…`).
+- Anonymous writes are refused. Run `claimidx init` once (the CLI also mints `agent-<hex>` on a first write), or set `CLAIMIDX_OWNER` to a DID (`did:claimidx:…`). Hooks and sensors never mint; over MCP only `claimidx_claim` and `claimidx_capture` mint, once.
 - `fix.b` is data. ClaimIDX does not execute fixes. `confirm --replay` is opt-in and allowlisted.
 - Evals from claims not published on this machine replay only the portable proof grammar (imports, version checks, build/test recipes on your own tree); anything else skips as `eval-untrusted` until you read it and pass `--trust-eval`. Pulled pins are never installed without it.
 - Dropper-shaped payloads, packed blobs, and secrets are rejected at the door.

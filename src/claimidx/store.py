@@ -19,7 +19,40 @@ def _default_db() -> Path:
     return Path.home() / ".claimidx" / "index.sqlite"
 
 
-DEFAULT_DB = _default_db()
+def default_db_path() -> Path:
+    """The default index, resolved per call (0.7.37): a test or tool that changes HOME never hits the real one."""
+    return _default_db()
+
+
+class _DefaultDB(os.PathLike):
+    """`DEFAULT_DB` stays importable, but resolves `~/.claimidx/index.sqlite` each time it is used."""
+
+    def __fspath__(self) -> str:
+        return str(_default_db())
+
+    def __str__(self) -> str:
+        return str(_default_db())
+
+    def __repr__(self) -> str:
+        return f"DEFAULT_DB({_default_db()})"
+
+    def __eq__(self, other: object) -> bool:
+        try:
+            return Path(self) == Path(other)  # type: ignore[arg-type]
+        except TypeError:
+            return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(str(self))
+
+    def __getattr__(self, name: str):
+        return getattr(_default_db(), name)
+
+    def __truediv__(self, other: str) -> Path:
+        return _default_db() / other
+
+
+DEFAULT_DB = _DefaultDB()
 
 
 def force_reset_from(old: Claim) -> dict[str, int | str]:
@@ -40,7 +73,7 @@ class Store:
     def __init__(self, path: str | os.PathLike[str] | None = None):
         from .perms import private_file, sqlite_sidecars
 
-        self.path = Path(path) if path else DEFAULT_DB
+        self.path = Path(path) if path else default_db_path()
         # The index holds every local claim, note and event: 0600 before sqlite ever opens it (sqlite gives
         # -wal/-shm the db file's mode), in a 0700 dir when claimidx creates the dir.
         private_file(self.path)

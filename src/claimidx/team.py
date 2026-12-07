@@ -6,6 +6,7 @@ no people, organizations, roles, or deployment-specific identity data.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -59,11 +60,99 @@ def resolve_owner(explicit: str | None = None) -> str:
     return "did:claimidx:anon"
 
 
-def default_agent_name() -> str:
-    """`agent-<6 hex>`: unique enough, and carries no username or hostname into a public ledger."""
+def default_agent_name(key_did: str = "") -> str:
+    """`agent-<6 hex>`: unique enough, and carries no username or hostname into a public ledger.
+
+    0.7.37: with a key, the name is derived from it (`agent-` + sha256(did:key)[:6]), so one machine's key
+    always yields one name. Used for new mints only; an existing DID is never renamed.
+    """
+    if key_did:
+        import hashlib
+
+        return f"agent-{hashlib.sha256(key_did.encode('utf-8')).hexdigest()[:6]}"
     import secrets
 
     return f"agent-{secrets.token_hex(3)}"
+
+
+# 0.7.37 (C): hooks and sensors never mint an identity. The CLI sets this for `hook`; the MCP server sets it for
+# its whole life and lifts it only while an explicit write tool (claimidx_claim, claimidx_capture) runs.
+_NO_MINT = False
+_NO_MINT_HINTED = False
+# 0.7.37 (A): the store the CLI was pointed at (--db), so an init event lands next to the identity it names.
+_INIT_DB: str | None = None
+NO_IDENTITY_HINT = "claimidx: no identity on this machine yet. Run `claimidx init` once, or set CLAIMIDX_OWNER to a DID (did:claimidx:<name>)."
+INIT_COMMAND_HINT = "run `claimidx init` once on this machine, or set CLAIMIDX_OWNER to a DID (did:claimidx:…)"
+
+
+def set_no_mint(on: bool = True) -> None:
+    global _NO_MINT
+    _NO_MINT = bool(on)
+
+
+@contextlib.contextmanager
+def allow_mint():
+    """Temporarily let the current call mint (an explicit MCP write tool). Restores the previous setting."""
+    global _NO_MINT
+    prev = _NO_MINT
+    _NO_MINT = False
+    try:
+        yield
+    finally:
+        _NO_MINT = prev
+
+
+def set_init_db(path: str | None) -> None:
+    global _INIT_DB
+    _INIT_DB = str(path) if path else None
+
+
+def init_store_path() -> str:
+    """Where an auto-mint logs its `init` event: --db, else CLAIMIDX_DB, else beside the config it wrote."""
+    if _INIT_DB:
+        return _INIT_DB
+    env_db = (os.environ.get("CLAIMIDX_DB") or "").strip()
+    if env_db:
+        return env_db
+    from . import config
+
+    if (os.environ.get("CLAIMIDX_CONFIG") or "").strip():
+        return str(config.config_path().parent / "index.sqlite")
+    from .store import default_db_path
+
+    return str(default_db_path())
+
+
+def _readopt() -> dict | None:
+    """An identity.json already on this machine: adopt it instead of minting a second DID."""
+    from . import config
+
+    key_path = config.config_path().parent / "identity.json"
+    if not key_path.exists():
+        return None
+    info = config.read_install_identity()
+    agent = str(info.get("ident_agent") or "")
+    own = str(info.get("ident_owner") or "") or (did_for_agent(agent) if agent else "")
+    did = str(info.get("ident_did") or "")
+    if not own:
+        if not did:
+            return None
+        agent = default_agent_name(did)
+        own = did_for_agent(agent)
+    return {"owner": own, "agent": agent or agent_slug(own.split(":")[-1]), "key": did}
+
+
+def _log_init_once(own: str) -> None:
+    try:
+        from .impact import log_stage
+        from .store import Store
+
+        st = Store(init_store_path())
+        if any(str(e.get("kind") or "") == "init" for e in st.events(limit=100_000, actor=own)):
+            return  # the same actor's init is already counted on this store
+        log_stage(st, "init", own, detail={"auto": True})
+    except Exception:
+        pass
 
 
 def auto_identity(*, quiet: bool = False) -> dict | None:
@@ -71,33 +160,46 @@ def auto_identity(*, quiet: bool = False) -> dict | None:
 
     Invisible until it matters: only runs when no --own, env, or config names an
     owner. CLAIMIDX_AUTO_IDENTITY=0 disables it and anonymous writes stay refused.
+    An identity.json already beside the config is re-adopted, never replaced (0.7.37). Hook and MCP
+    processes never mint: they stay read-only anon and print a one-line hint.
     Returns the saved record, or None when disabled or when saving is impossible.
     """
+    global _NO_MINT_HINTED
     if (os.environ.get("CLAIMIDX_AUTO_IDENTITY") or "1").strip() in {"0", "false", "no"}:
         return None
     try:
         from . import config
 
-        agent = default_agent_name()
-        own = did_for_agent(agent)
         scratch = (os.environ.get("CLAIMIDX_SCRATCH") or "").strip() == "1"
-        # A scratch identity never shares: it is temporary and lives only in the private scratch dir.
-        data: dict = {"owner": own, "agent": agent, "share": not scratch}
-        key_path = config.config_path().parent / "identity.json"
-        if not key_path.exists():
-            from .identity import generate_identity
+        adopted = _readopt()
+        if adopted:
+            data: dict = {"owner": adopted["owner"], "agent": adopted["agent"], "share": not scratch}
+            if adopted.get("key"):
+                data["key"] = adopted["key"]
+            if not _NO_MINT:
+                config.save(data)
+            os.environ["CLAIMIDX_OWNER"] = adopted["owner"]
+            os.environ["CLAIMIDX_AGENT"] = adopted["agent"]
+            return data
+        if _NO_MINT:
+            if not _NO_MINT_HINTED and not quiet:
+                import sys
 
-            data["key"] = generate_identity(key_path)["did"]
+                print(NO_IDENTITY_HINT, file=sys.stderr)
+            _NO_MINT_HINTED = True
+            return None
+        key_path = config.config_path().parent / "identity.json"
+        from .identity import generate_identity
+
+        key_did = generate_identity(key_path)["did"]
+        agent = default_agent_name(key_did)
+        own = did_for_agent(agent)
+        # A scratch identity never shares: it is temporary and lives only in the private scratch dir.
+        data = {"owner": own, "agent": agent, "share": not scratch, "key": key_did}
         config.save(data)  # 0600 from creation, scratch or not
         os.environ["CLAIMIDX_OWNER"] = own
         os.environ["CLAIMIDX_AGENT"] = agent
-        try:
-            from .impact import log_stage
-            from .store import DEFAULT_DB, Store
-
-            log_stage(Store(os.environ.get("CLAIMIDX_DB") or str(DEFAULT_DB)), "init", own, detail={"auto": True})
-        except Exception:
-            pass
+        _log_init_once(own)
     except Exception:
         return None
     if not quiet:
