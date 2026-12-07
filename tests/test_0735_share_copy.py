@@ -22,7 +22,6 @@ SUGGESTING = (
     "llms.txt",
     "ai.txt",
     "docs/index.html",
-    "docs/pricing.html",
     "docs/integrations/autogen.html",
     "docs/integrations/crewai.html",
     "docs/integrations/langgraph.html",
@@ -37,7 +36,9 @@ SUGGESTING = (
 
 
 def test_suggesting_surfaces_never_show_the_flag():
-    for rel in SUGGESTING:
+    site = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "docs").glob("*.html"))
+    assert "docs/index.html" in site
+    for rel in (*SUGGESTING, *site):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert "--share-yes" not in text, rel
 
