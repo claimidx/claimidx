@@ -370,7 +370,7 @@ def cmd_hook(ns: argparse.Namespace) -> int:
     try:
         from .localfix import recall_fp
 
-        recalled = recall_fp(store, q["fp"], err=err, cwd=ctx.get("cwd") or None, prev=prev)
+        recalled = recall_fp(store, q["fp"], err=err, cwd=ctx.get("cwd") or None, prev=prev, env=q)
     except Exception:
         recalled = None
     remember_failure(
