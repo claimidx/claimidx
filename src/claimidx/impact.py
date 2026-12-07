@@ -18,7 +18,8 @@ from .store import Store
 # Canonical public install pin: the release that carries this text.
 INSTALL_MIN = __version__
 INSTALL_CMD = f'pip install -U "claimidx[server]>={INSTALL_MIN}"'
-SHARE_CMD = "claimidx claim --yes --share-yes"
+# Sharing is optional and opt-in: the suggested step only points at its help; no default step shows the confirm flag.
+SHARE_CMD = "claimidx share --help"
 
 
 def _ts(raw: str | None) -> datetime | None:
@@ -461,8 +462,8 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
     Ask may auto-mint a local DID; that is not a countable commons DID until a
     live share (commons-push / share-explicit / home-push). Local publish alone
     is publish_no_share — `next` is `claimidx share <id> --yes` for the newest local claim. Otherwise
-    `next` is `claimidx claim --yes --share-yes` (explicit commons confirm after a
-    short review). No hold codes, no invites: `next` only ever names the user's
+    `next` is `claimidx share --help` (sharing is optional; the explicit commons confirm
+    comes after a short review). No hold codes, no invites: `next` only ever names the user's
     own claim/share step.
     """
     did = (actor or "").strip()
@@ -528,7 +529,7 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
             else:
                 out["next"] = "claimidx share --yes"
         elif held and not published:
-            out["why"] = "hold alone is not a countable commons DID — claim --yes --share-yes (confirm then commons)"
+            out["why"] = "hold alone is not a countable commons DID — sharing is optional: claimidx share --help"
             out["next"] = SHARE_CMD
         else:
             out["why"] = "ask alone does not create a countable commons DID"

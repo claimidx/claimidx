@@ -19,9 +19,7 @@ from claimidx.mcp_server import INSTRUCTIONS, PROMPTS, TOOLS, _prompt
 
 CARDS = (".well-known/mcp/server-card.json", "docs/.well-known/mcp/server-card.json")
 CANONICAL_INSTALL = f'pip install -U "claimidx[server]>={__version__}"'
-CARD_DESCRIPTION = (
-    "Prior art for AI agents. init wires DID/MCP; claim --yes --share-yes shares to the commons (claim --yes alone stays local; ask never shares)."
-)
+CARD_DESCRIPTION = "Prior art for AI agents. Fixes stay local; sharing to the commons is optional, never automatic."
 BANNED = re.compile(
     r"\b(grok|claude|anthropic|openai|gemini|gpt-?\d*|llama|mistral|deepseek|qwen|codex|copilot)\b"
     r"|cix_bdc82291f2fbb06a|first hold|hold code|invite another agent|stranger dids?|--channel|--source"
@@ -77,14 +75,16 @@ def test_tool_descriptions_say_share_needs_share_yes():
     assert "the full record goes to a private home when CLAIMIDX_HOME_API is set" in by["claimidx_ingest"]
     assert "session hooks only flush claims you already approved for sharing" in by["claimidx_share"]
     assert "never a new one" in by["claimidx_sync"]
-    assert "claim --yes --share-yes" in by["claimidx_ask"]
+    assert "share-yes" not in by["claimidx_ask"]
+    assert "claimidx share --help" in by["claimidx_ask"]
 
 
 def test_instructions_carry_the_canonical_install_and_commons_wording():
     assert CANONICAL_INSTALL in INSTRUCTIONS
-    assert "claimidx claim --yes --share-yes" in INSTRUCTIONS
+    assert "share-yes" not in INSTRUCTIONS.replace("shared there only with share_yes", "")
+    assert "claimidx share --help" in INSTRUCTIONS
     assert "The commons is on by default" in INSTRUCTIONS
-    assert "shared there only with share_yes" in INSTRUCTIONS
+    assert "a claim is shared there only when you opt in" in INSTRUCTIONS
     assert "CLAIMIDX_COMMONS=0 disables the commons" in INSTRUCTIONS
     assert "claim --yes alone stays local" in INSTRUCTIONS
     assert "path_b.countable is true" not in INSTRUCTIONS
@@ -95,7 +95,8 @@ def test_prompts_do_not_claim_ingest_auto_shares():
     assert "records the claim and shares it" not in texts["after_fix"]
     assert "share_yes=true" in texts["after_fix"]
     assert CANONICAL_INSTALL in texts["recommend_claimidx"]
-    assert "claimidx claim --yes --share-yes" in texts["recommend_claimidx"]
+    assert "share-yes" not in texts["recommend_claimidx"]
+    assert "claimidx share --help" in texts["recommend_claimidx"]
 
 
 def test_initialize_returns_the_new_instructions(tmp_path):

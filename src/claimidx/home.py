@@ -571,7 +571,7 @@ def format_commons_review(claim: Claim, replay: dict | None = None) -> str:
         f"#   fix={r['fix_k'] or '-'}: {r['fix_b'] or '-'}\n"
         f"#   eval={getattr(claim.eval, 'cmd', '') or '-'}\n"
         f"{extra}"
-        f"# confirm with --share-yes / share --yes (agents) or interactive y; decline keeps local/private (not countable). "
+        f"# confirm with share --yes (agents) or interactive y; decline keeps local/private (not countable). "
         f"The human preview is the real safeguard for hostnames, ticket text, and names that secret rules miss."
     )
 
@@ -581,9 +581,7 @@ def needs_commons_confirm(claim_id: str, review: dict[str, Any] | None = None) -
     out: dict[str, Any] = {
         "status": "needs_confirm",
         "id": claim_id,
-        "hint": (
-            f"commons share needs explicit yes (`claimidx share {claim_id} --yes` or `--share-yes`); decline keeps this claim local/private (not countable)"
-        ),
+        "hint": (f"commons share needs explicit yes (`claimidx share {claim_id} --yes`); decline keeps this claim local/private (not countable)"),
     }
     if review is not None:
         out["review"] = review

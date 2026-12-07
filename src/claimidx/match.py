@@ -297,7 +297,7 @@ def verdict_for(query: Claim | dict, hits: list[tuple[Claim, float]]) -> dict:
         if scratch_mode():
             nxt = f"fix it, then `claimidx claim --yes` ({SCRATCH_NO_SHARE})"
         else:
-            nxt = "fix it, then `claimidx claim --yes --share-yes` to share it so the next agent skips this (`claim --yes` alone stays local)"
+            nxt = "fix it, then `claimidx claim --yes` (kept on this machine; sharing is optional: claimidx share --help)"
         return {
             "action": "solve",
             "id": "",

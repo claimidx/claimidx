@@ -55,7 +55,7 @@ def test_path_b_cta_uncountable_until_share(tmp_path: Path):
     assert cta["minted"] is True
     assert cta["countable"] is False
     assert cta["shared"] is False
-    assert cta["next"] == SHARE_CMD == "claimidx claim --yes --share-yes"
+    assert cta["next"] == SHARE_CMD == "claimidx share --help"
     _assert_clean(cta)
     # Local publish alone is publish_no_share — still not countable.
     store.log("publish", did, "cix_localonly", {})
@@ -82,7 +82,7 @@ def test_path_b_cta_staged_after_hold(tmp_path: Path):
     cta = path_b_cta(store, did)
     assert cta["held"] is True
     assert cta["countable"] is False
-    assert cta["next"] == "claimidx claim --yes --share-yes"
+    assert cta["next"] == "claimidx share --help"
     assert "&&" not in cta["next"]
     assert "hold alone" in cta["why"]
     _assert_clean(cta)

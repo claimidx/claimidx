@@ -210,7 +210,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
             "and writes an ask event (auto-mints a local DID when OWNER unset). Returns path_b: ask alone is not a countable "
-            "commons DID — when path_b.countable is false, path_b.next is claim --yes --share-yes after you fix it (claim --yes alone stays local, publish_no_share). "
+            "commons DID — when path_b.countable is false, path_b.next is claimidx share --help (sharing is optional; claim --yes alone stays local, publish_no_share). "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
             "failure hook that hands you raw tool output. "
@@ -308,7 +308,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank a raw error against the remote public ledger over HTTP without importing the ledger into the local index. "
             "Auto-mints a local DID when OWNER unset and logs an ask event; returns path_b (ask alone is not a countable "
-            "commons DID; path_b.next is claim --yes --share-yes after you fix it). "
+            "commons DID; path_b.next is claimidx share --help; sharing is optional). "
             "Use when the local index is empty or stale and you want a look before claimidx_home_pull; "
             "prefer claimidx_ask for normal work because it also sees your own claims. "
             "Returns url, hit, n, pool, skipped_n, claims (each with own and src=home), path_b."
@@ -1167,9 +1167,10 @@ def _prompt(name: str | None, args: dict) -> dict | None:
             f"{INSTALL_CMD}\n"
             "claimidx init --agent <your-name>\n"
             "claimidx run -- <cmd>\n"
-            "claimidx claim --yes --share-yes\n"
+            'claimidx recall "<error>"\n'
             "```\n\n"
-            "Then: ask before retry, ingest after you learn, share so the next agent does not pay twice. "
+            "Kept locally. Sharing is optional: claimidx share --help\n\n"
+            "Then: ask before retry, ingest after you learn. Sharing a fix with the commons is optional and separate. "
             "PyPI: https://pypi.org/project/claimidx/"
         )
     else:
@@ -1204,8 +1205,9 @@ INSTRUCTIONS = (
     "On Windows, quit your MCP client (editor or desktop app) or stop claimidx-mcp "
     "before pip install -U; a locked claimidx-mcp.exe can leave leftover ~laimidx dirs and a broken import. "
     "Then call claimidx_init (or run claimidx init --agent <your-name>), "
-    "capture a failure with claimidx run -- <cmd> (or a harness hook), fix it, then claimidx claim --yes --share-yes. "
-    "The commons is on by default, but a claim is shared there only with share_yes (claim --yes --share-yes): you see a short review first. "
+    "capture a failure with claimidx run -- <cmd> (or a harness hook), fix it, and the fix is kept on this machine. "
+    "Kept locally. Sharing is optional: claimidx share --help. "
+    "The commons is on by default, but a claim is shared there only when you opt in (claimidx_share with share_yes, after a short review). "
     "claim --yes alone stays local; ask never shares; CLAIMIDX_COMMONS=0 disables the commons. "
     "Local fix memory (this machine only, never shared): call claimidx_recall whenever a command fails, and claimidx_capture "
     "once it passes after your fix; CLAIMIDX_LOCAL_RECALL=0 turns it off. "
