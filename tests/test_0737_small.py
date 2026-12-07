@@ -37,7 +37,12 @@ def _merged(tmp_path: Path, older: tuple, newer: tuple) -> dict:
         # (first_seen, last_seen, tries, state)
         (("", "2026-01-01T00:01:00Z", 2, "open"), ("2026-01-01T00:05:00Z", "2026-01-01T00:09:00Z", 1, "open"), "2026-01-01T00:05:00Z", "open"),
         (("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z", 2, "stopped"), ("", "2026-01-01T00:09:00Z", 1, ""), "2026-01-01T00:00:00Z", "stopped"),
-        (("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z", 2, "open"), ("2026-01-01T00:05:00Z", "2026-01-01T00:09:00Z", 1, "stopped"), "2026-01-01T00:00:00Z", "stopped"),
+        (
+            ("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z", 2, "open"),
+            ("2026-01-01T00:05:00Z", "2026-01-01T00:09:00Z", 1, "stopped"),
+            "2026-01-01T00:00:00Z",
+            "stopped",
+        ),
     ],
 )
 def test_empty_first_seen_and_state_never_win(tmp_path: Path, older, newer, first, state):

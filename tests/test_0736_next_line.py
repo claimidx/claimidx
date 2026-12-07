@@ -78,7 +78,6 @@ def test_human_output_for_local_flag_ends_on_the_kept_line_once(tmp_path: Path, 
     args, _ = _claim(tmp_path, capsys, "--local")
     assert main(args) == 0
     cap = capsys.readouterr()
-    lines = [ln for ln in cap.err.splitlines() if ln.strip()]
     # 0.7.37: the Kept line is the last stdout line, written after stderr is flushed (PS5.1 `2>&1` order).
     assert [ln for ln in cap.out.splitlines() if ln.strip()][-1] == LINE
     assert LINE not in cap.err
