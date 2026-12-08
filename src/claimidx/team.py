@@ -318,16 +318,18 @@ def _auto_identity_locked(*, quiet: bool = False) -> dict | None:
     if not quiet:
         import sys
 
+        from .claim import emit_status
+
+        # 0.7.37 rc4: inside CLI `claim` these notices are collected and printed on stdout before the Kept line,
+        # so `claim --yes` / `--local --yes` on a fresh profile leave stderr empty. Everywhere else: stderr, as before.
         if (os.environ.get("CLAIMIDX_SCRATCH") or "").strip() == "1":
-            print(
-                f"claimidx: scratch identity {own} (temporary, never shared, deleted when this command exits; claimidx init --agent <name> for a real one)",
-                file=sys.stderr,
+            emit_status(
+                f"claimidx: scratch identity {own} (temporary, never shared, deleted when this command exits; claimidx init --agent <name> for a real one)"
             )
         else:
-            print(
+            emit_status(
                 f"claimidx: identity created {own} - this is a bare auto-minted agent-<hex> name; "
-                "claimidx init --agent <name> to choose one before you share to the commons",
-                file=sys.stderr,
+                "claimidx init --agent <name> to choose one before you share to the commons"
             )
     return data
 
