@@ -91,3 +91,64 @@ def test_sibling_repo_kept_fix_recalled(tmp_path):
     got = after_run(st, ["./check.sh"], 1, B + "\nBuild FAILED.\n", cwd=str(b), emit=False)
     assert "already solved" in (got.get("advice") or "")
     assert st.usage_rows()[-1]["match"] == "alias"
+
+
+def test_alias_recall_then_pass_is_credited(tmp_path):
+    """rc2 MUST FIX: an alias recall followed by a pass credits the aliased record (no new local-fix)."""
+    st = Store(tmp_path / "ix.sqlite")
+    a, b = tmp_path / "a" / "proj1", tmp_path / "b" / "proj2"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    after_run(st, ["./check.sh"], 1, A + "\nBuild FAILED.\n", cwd=str(a), emit=False)
+    after_run(st, ["./check.sh"], 0, "ok", cwd=str(a), emit=False)
+    kept = [d for d in st.iter_drafts("fix_") if d.get("kind")]
+    assert len(kept) == 1
+    got = after_run(st, ["./check.sh"], 1, B + "\nBuild FAILED.\n", cwd=str(b), emit=False)
+    assert "already solved" in (got.get("advice") or "")
+    after_run(st, ["./check.sh"], 0, "ok", cwd=str(b), emit=False)
+    after = [d for d in st.iter_drafts("fix_") if d.get("kind")]
+    assert [d["fp"] for d in after] == [kept[0]["fp"]]  # no second local-fix under B's fp
+    kinds = [e["kind"] for e in st.events(limit=200)]
+    assert kinds.count("local-fix") == 1 and "local-recall-pass" in kinds
+    passes = [r for r in st.usage_rows() if r["event"] == "pass"]
+    assert len(passes) == 1 and passes[0]["match"] == "alias" and passes[0]["outcome"] == "pass"
+    assert passes[0]["fp"] == kept[0]["fp"]
+
+
+def test_quote_alias_recall_then_pass_via_hook(tmp_path, monkeypatch):
+    """Same path through the hook sensor, with the File.Replace quoted/unquoted pair (q1)."""
+    import json as _json
+
+    from claimidx.cli import main
+
+    monkeypatch.setattr("claimidx.cli._hook_debounced", lambda *a, **k: False, raising=False)
+    db = str(tmp_path / "ix.sqlite")
+    proj = tmp_path / "p"
+    proj.mkdir()
+
+    def hook(rc, err, capsys=None):
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "pwsh ./fix.ps1"},
+            "tool_response": {"exit_code": rc, "stdout": "" if rc else "ok", "stderr": err},
+            "cwd": str(proj),
+        }
+        monkeypatch.setattr("sys.stdin", __import__("io").StringIO(_json.dumps(payload)))
+        main(["--db", db, "hook"])
+
+    U = "Exception calling Replace with 3 argument(s): The path is not of a legal form."
+    Q = 'Exception calling "Replace" with "3" argument(s): "The path is not of a legal form."'
+    hook(1, U)
+    hook(0, "")
+    st = Store(db)
+    first = [d["fp"] for d in st.iter_drafts("fix_") if d.get("kind")]
+    assert len(first) == 1
+    import time as _t
+
+    _t.sleep(0.01)
+    hook(1, Q)
+    hook(0, "")
+    assert [d["fp"] for d in st.iter_drafts("fix_") if d.get("kind")] == first
+    passes = [r for r in st.usage_rows() if r["event"] == "pass"]
+    assert passes and passes[-1]["match"] == "alias" and passes[-1]["fp"] == first[0]

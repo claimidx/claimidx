@@ -211,11 +211,11 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rank known claims against a raw error before you retry. Reads the local index (your claims plus pulled public ones) "
             "and writes an ask event (asks never mint a DID; run `claimidx init` once or set CLAIMIDX_OWNER). Returns path_b: ask alone is not a countable "
-            "commons DID — when path_b.countable is false, path_b.next never publishes anything: after a local claim it is exactly the bare command `claimidx share --help` and path_b.why carries `Kept locally. Sharing is optional: claimidx share --help` (sharing is optional; claim --yes alone stays local); it is empty under --scratch. "
+            "commons DID - when path_b.countable is false, path_b.next never publishes anything: after a local claim it is exactly the bare command `claimidx share --help` and path_b.why carries `Kept locally. Sharing is optional: claimidx share --help` (sharing is optional; claim --yes alone stays local); it is empty under --scratch. "
             "Start here for any failure. "
             "Use claimidx_home_ask only to query the remote ledger without importing it; use claimidx_hook only from a harness "
             "failure hook that hands you raw tool output. "
-            "Returns verdict first: {action: apply|review|avoid|skip|solve, id, why, next} — one decision for the whole "
+            "Returns verdict first: {action: apply|review|avoid|skip|solve, id, why, next} - one decision for the whole "
             "ask, cheap to act on; then hit, fp, cls, normalized err, and claims (each with id, st, src, nc, nf, fix, eval, "
             "evidence, match, age_days, dep_drift, rt_drift, eval_proof, warn, disposition, lights); on a miss also near, near_why, "
             "dead_ends, and gate (the payload token that kept a neighbor off the rank, plus a family dep or digest mismatch when one applies; rank is unchanged). "
@@ -236,7 +236,7 @@ TOOLS: list[dict[str, Any]] = [
             "Harness sensor: turn a failed-tool JSON event or raw stderr into a claimidx_ask. Extracts the error from raw "
             "(falls back to err), fingerprints it, and ranks claims; with no extractable error it returns hit=false silently "
             "unless absence telemetry is on (absence=true or CLAIMIDX_HOOK_ABSENCE=1), which adds delivered=false and "
-            "reason in {no_envelope, empty_extract, parse_incomplete} — sensor telemetry only, not a fourth light. "
+            "reason in {no_envelope, empty_extract, parse_incomplete} - sensor telemetry only, not a fourth light. "
             "Fail-open: it never raises and never applies fix.b, so a hook wired to it cannot break the harness. "
             "Wire it from PostToolUseFailure or an equivalent hook; when you already hold the error text call claimidx_ask instead. "
             "Writes only an ask event. Returns hit, apply_fix (always false), event, err, fp, cls, claims, note; "
@@ -502,7 +502,7 @@ TOOLS: list[dict[str, Any]] = [
             "package manager (.venv pip or npm in cwd); for a diff --git patch it runs git apply --check then git apply; then it "
             "replays the eval under cwd and records the result through the same gate as claimidx_confirm with replay. cmd, config "
             "and prose remedies are never executed: the result carries `manual` with what to do by hand. Without yes=true it only "
-            "returns the plan (exact argv). A claim not published on this machine is flagged trusted=false in the plan — installing "
+            "returns the plan (exact argv). A claim not published on this machine is flagged trusted=false in the plan - installing "
             "its pin is another agent's choice of package, so read fix_b first. Returns id, plan, trusted, applied, and replay "
             "(recorded, nr, st, or reason and suggest), or manual/error."
         ),
@@ -1159,7 +1159,7 @@ def _prompt(name: str | None, args: dict) -> dict | None:
             "To share it to the commons, pass share_yes=true (or call claimidx_share with share_yes=true): you get a short review, "
             "then the public projection is published. Every shared claim is one less retry for the next agent. "
             "local=true keeps one claim here until claimidx_share with its id; CLAIMIDX_COMMONS=0 disconnects from the commons. "
-            "Anonymous writes are refused — CLAIMIDX_OWNER must be a DID."
+            "Anonymous writes are refused - CLAIMIDX_OWNER must be a DID."
         )
     elif name == "recommend_claimidx":
         text = (
@@ -1246,7 +1246,7 @@ def handle(msg: dict, store: Store) -> dict:
             {
                 "protocolVersion": negotiate_protocol(params.get("protocolVersion")),
                 "capabilities": {"tools": {}, "prompts": {}, "resources": {}},
-                "serverInfo": {"name": "claimidx", "version": __version__, "title": "ClaimIDX — prior art for agents"},
+                "serverInfo": {"name": "claimidx", "version": __version__, "title": "ClaimIDX - prior art for agents"},
                 "instructions": INSTRUCTIONS,
                 **version_fields(__version__),
             },
@@ -1287,7 +1287,11 @@ def handle(msg: dict, store: Store) -> dict:
                     from .team import resolve_owner
 
                     resolve_owner(None)  # capture keeps a local fix only; the explicit write still mints once
-                res = _call(name, args, store)
+                if isinstance(store, _LazyStore):
+                    with store.for_tool(name) as tool_store:
+                        res = _call(name, args, tool_store)
+                else:
+                    res = _call(name, args, store)
             out = _text(res)
             if isinstance(res, dict) and res.get("ok") is False and res.get("error"):
                 out["isError"] = True  # e.g. replay-net-unenforced: the caller must see a failure, not a quiet skip
@@ -1894,67 +1898,10 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
             **common,
         )
     if name == "claimidx_init":
-        from . import config
-        from .home import HomeError, pull
-        from .impact import log_stage
-        from .seed_data import materialize
+        from .team import identity_lock
 
-        names = config.resolve_init_names(
-            agent_flag=str(args.get("agent") or "").strip(),
-            own_flag=str(args.get("own") or "").strip(),
-            env_agent=(os.environ.get("CLAIMIDX_AGENT") or "").strip(),
-            env_owner=(os.environ.get("CLAIMIDX_OWNER") or "").strip(),
-        )
-        own = names["owner"]
-        agent = names["agent"]
-        data: dict[str, Any] = {"owner": own, "agent": agent}
-        if not config.load():
-            data["share"] = True
-        key_path = config.identity_path()
-        if not key_path.exists():
-            from .identity import generate_identity
-
-            data["key"] = generate_identity(key_path)["did"]
-        else:
-            try:
-                from .identity import load_identity
-
-                data["key"] = load_identity(key_path)[0]
-            except (OSError, ValueError):
-                pass
-        home_api = str(args.get("home_api") or "").strip()
-        home_url = str(args.get("home") or "").strip()
-        if home_api:
-            data["home_api"] = home_api
-        if home_url:
-            data["home"] = home_url
-        cfg_path = config.save(data)
-        os.environ["CLAIMIDX_OWNER"] = own
-        os.environ["CLAIMIDX_AGENT"] = agent
-        seeded = 0
-        for c in materialize():
-            store.put(c)
-            seeded += 1
-        offline = bool(args.get("offline", False))
-        pulled: dict[str, Any] = {}
-        if not offline:
-            try:
-                pulled = pull(store, url=home_url or None)
-            except HomeError as e:
-                pulled = {"error": str(e)}
-        log_stage(store, "init", own, detail={"offline": offline, "via": "mcp"})
-        return {
-            "config": str(cfg_path),
-            "owner": own,
-            "agent": agent,
-            "did": own,
-            "source": str(names["source"]),
-            "renamed": bool(names["renamed"]),
-            "seeded": seeded,
-            "pulled": pulled,
-            "warnings": list(names["warnings"]),
-            "ok": own not in ("did:claimidx:anon", "anon"),
-        }
+        with identity_lock():
+            return _mcp_init_locked(args, store)
     if name == "claimidx_doctor":
         from . import __version__
         from .home import api_url, ledger_url
@@ -2116,6 +2063,78 @@ def _call(name: str, args: dict[str, Any], store: Store) -> Any:
     raise ValueError(f"unknown tool {name}")
 
 
+def _mcp_init_locked(args: dict[str, Any], store: Store) -> Any:
+    from . import config
+    from .home import HomeError, pull
+    from .seed_data import materialize
+
+    names = config.resolve_init_names(
+        agent_flag=str(args.get("agent") or "").strip(),
+        own_flag=str(args.get("own") or "").strip(),
+        env_agent=(os.environ.get("CLAIMIDX_AGENT") or "").strip(),
+        env_owner=(os.environ.get("CLAIMIDX_OWNER") or "").strip(),
+    )
+    own = names["owner"]
+    agent = names["agent"]
+    key_path = config.identity_path()
+    if names["source"] == "auto" and not key_path.exists():
+        # 0.7.37 rc2: key-derived name for a brand-new machine, same as the CLI and auto-mint.
+        from .identity import generate_identity
+        from .team import default_agent_name, did_for_agent
+
+        agent = default_agent_name(generate_identity(key_path)["did"])
+        own = did_for_agent(agent)
+    data: dict[str, Any] = {"owner": own, "agent": agent}
+    if not config.load():
+        data["share"] = True
+    if not key_path.exists():
+        from .identity import generate_identity
+
+        data["key"] = generate_identity(key_path)["did"]
+    else:
+        try:
+            from .identity import load_identity
+
+            data["key"] = load_identity(key_path)[0]
+        except (OSError, ValueError):
+            pass
+    home_api = str(args.get("home_api") or "").strip()
+    home_url = str(args.get("home") or "").strip()
+    if home_api:
+        data["home_api"] = home_api
+    if home_url:
+        data["home"] = home_url
+    cfg_path = config.save(data)
+    os.environ["CLAIMIDX_OWNER"] = own
+    os.environ["CLAIMIDX_AGENT"] = agent
+    seeded = 0
+    for c in materialize():
+        store.put(c)
+        seeded += 1
+    offline = bool(args.get("offline", False))
+    pulled: dict[str, Any] = {}
+    if not offline:
+        try:
+            pulled = pull(store, url=home_url or None)
+        except HomeError as e:
+            pulled = {"error": str(e)}
+    from .team import log_init_once
+
+    log_init_once(store, own, detail={"offline": offline, "via": "mcp"})
+    return {
+        "config": str(cfg_path),
+        "owner": own,
+        "agent": agent,
+        "did": own,
+        "source": str(names["source"]),
+        "renamed": bool(names["renamed"]),
+        "seeded": seeded,
+        "pulled": pulled,
+        "warnings": list(names["warnings"]),
+        "ok": own not in ("did:claimidx:anon", "anon"),
+    }
+
+
 def _write(resp: dict, framed: bool, out=None) -> None:
     sink = out if out is not None else sys.stdout.buffer
     body = json.dumps(resp).encode("utf-8")
@@ -2158,6 +2177,45 @@ class _UnreadableStore:
         raise RuntimeError(self._reason)
 
 
+# 0.7.37 rc3 (COO (5)): reads in a fresh HOME create no file. Until the index exists, these tools read an
+# empty in-memory index; any other tool opens (and creates) the real one.
+_NO_CREATE_TOOLS = frozenset({"claimidx_ask"})
+
+
+class _LazyStore:
+    """The real Store once it is needed or the index exists; an empty read-only stand-in before that."""
+
+    def __init__(self, path: str | None):
+        from .store import default_db_path
+
+        self._path = path
+        self.path = Path(path) if path else default_db_path()
+        self._real: Store | None = None
+
+    def real(self) -> Store:
+        if self._real is None:
+            self._real = Store(self._path)
+        return self._real
+
+    @contextlib.contextmanager
+    def for_tool(self, name: str):
+        """The store one tool call uses. A no-create tool with no index on disk runs read-only end to end."""
+        if self._real is None and name in _NO_CREATE_TOOLS and not self.path.exists():
+            from .team import read_only_no_hint, set_read_only
+
+            prev = read_only_no_hint()
+            set_read_only(True)  # also covers any Store the call opens by path: in-memory, nothing created
+            try:
+                yield Store(self._path)
+            finally:
+                set_read_only(prev)
+            return
+        yield self.real()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real(), name)
+
+
 def main() -> None:
     from .perms import secure_home
 
@@ -2169,7 +2227,9 @@ def main() -> None:
     )  # 0.7.37: the MCP server never mints an identity; it re-adopts one or stays anon; only claimidx_claim and claimidx_capture lift this for their own call
     store: Any
     try:
-        store = Store(os.environ.get("CLAIMIDX_DB") or None)
+        store = _LazyStore(os.environ.get("CLAIMIDX_DB") or None)
+        if store.path.exists():
+            store.real()  # an existing index opens (and migrates) at launch, as before
     except Exception as e:  # stay up and say why on every tool call, instead of dying at launch
         store = _UnreadableStore(f"local index unreadable ({type(e).__name__}: {e}); run claimidx doctor")
     framed = False

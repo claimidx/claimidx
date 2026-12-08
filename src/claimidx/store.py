@@ -76,10 +76,23 @@ class Store:
         self.path = Path(path) if path else default_db_path()
         # The index holds every local claim, note and event: 0600 before sqlite ever opens it (sqlite gives
         # -wal/-shm the db file's mode), in a 0700 dir when claimidx creates the dir.
-        private_file(self.path)
+        self._mem_keeper: sqlite3.Connection | None = None
+        self._target: str = str(self.path)
+        import uuid
+
+        from .team import read_only_no_hint
+
+        if read_only_no_hint() and not self.path.exists():
+            # 0.7.37 rc2 (COO (b)): a read-only command (doctor/whoami/impact/ask) must write nothing in a fresh
+            # HOME. With no index on disk, read an empty private in-memory index instead of creating one.
+            self._target = f"file:claimidx-ro-{uuid.uuid4().hex}?mode=memory&cache=shared"
+            self._mem_keeper = sqlite3.connect(self._target, uri=True)
+        else:
+            private_file(self.path)
         self._fts = False
         self._init()
-        sqlite_sidecars(self.path)
+        if self._mem_keeper is None:
+            sqlite_sidecars(self.path)
 
     @contextlib.contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -88,7 +101,10 @@ class Store:
         sqlite3's own context manager only commits or rolls back; it leaves the
         file handle to the garbage collector, which on Windows keeps the db locked.
         """
-        con = sqlite3.connect(self.path, timeout=10)
+        if self._mem_keeper is not None:
+            con = sqlite3.connect(self._target, uri=True, timeout=10)
+        else:
+            con = sqlite3.connect(self.path, timeout=10)
         try:
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA journal_mode=WAL")

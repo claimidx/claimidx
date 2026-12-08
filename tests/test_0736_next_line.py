@@ -65,7 +65,9 @@ def test_human_output_ends_on_the_kept_line_once(tmp_path: Path, capsys):
     for stream in (cap.out, cap.err):
         assert "--yes" not in stream.replace("claim --yes", "")  # no suggested share command
         assert not re.search(r"share \S+ --yes", stream)
-    lines = [ln for ln in cap.err.splitlines() if ln.strip()]
+    # 0.7.37 rc2: when Kept prints, the status lines are on stdout before it (PowerShell reorders stderr).
+    assert cap.err == ""
+    lines = [ln for ln in cap.out.splitlines() if ln.strip()]
     # 0.7.37: the Kept line is the last stdout line, written after stderr is flushed (PS5.1 `2>&1` order).
     assert [ln for ln in cap.out.splitlines() if ln.strip()][-1] == LINE
     assert LINE not in cap.err

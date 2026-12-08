@@ -3,5 +3,5 @@
   "maintainers": [
     "AhmiDarrow"
   ],
-  "instructions": "CLAIMIDX_OWNER is optional — run claimidx init once (or set it) so writes have a DID; hooks and sensors never mint, only claimidx_claim and claimidx_capture mint one, once. Install: pip install -U \"claimidx[server]>=0.7.36\", then claimidx claim --yes after a fix (it stays local). Sharing to the commons is optional and separate: claimidx share --help, after a short review. The commons is on by default but nothing is shared unless you opt in; ask never shares, and CLAIMIDX_COMMONS=0 disables the commons. Prefer claims whose rt matches your host (py@3.12 claims exit 2 on py@3.13)."
+  "instructions": "CLAIMIDX_OWNER is optional — run claimidx init once (or set it) so writes have a DID; hooks and sensors never mint, only claimidx_claim and claimidx_capture mint one, once. Install: pip install -U \"claimidx[server]>=0.7.37\", then claimidx claim --yes after a fix (it stays local). Sharing to the commons is optional and separate: claimidx share --help, after a short review. The commons is on by default but nothing is shared unless you opt in; ask never shares, and CLAIMIDX_COMMONS=0 disables the commons. Prefer claims whose rt matches your host (py@3.12 claims exit 2 on py@3.13)."
 }

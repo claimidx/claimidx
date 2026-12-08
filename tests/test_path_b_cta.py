@@ -112,7 +112,9 @@ def test_cli_ask_json_path_b(tmp_path: Path, capsys, monkeypatch):
     assert rc in (0, 2), captured.err
     body = json.loads(captured.out)
     assert body["path_b"]["countable"] is False
-    assert body["path_b"]["minted"] is True
+    # 0.7.37 rc2 (COO (b)): `ask` is read-only and never mints an identity.
+    assert body["path_b"]["minted"] is False
+    assert "no identity yet; run claimidx init" in captured.err
     _assert_clean(body["path_b"])
 
 

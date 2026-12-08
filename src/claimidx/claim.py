@@ -12,6 +12,7 @@ still a hint, and the draft says so before anything is written.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -647,6 +648,36 @@ def attach_weak_pass(store, claim_id: str, out: dict, *, actor: str = "", result
     return out
 
 
+# 0.7.37 rc3: `claimidx claim` collects the no-bwrap banner here and prints it with its other status lines (on
+# stdout before the Kept line when the claim stays local), so stderr stays empty. Other callers print it on stderr.
+_DEFERRED_STATUS: list[str] | None = None
+
+
+def _emit_unenforced(line: str) -> None:
+    emit_status(line)
+
+
+def emit_status(line: str) -> None:
+    """A status line: collected while `deferred_status()` is active (CLI `claim`), else printed on stderr."""
+    if _DEFERRED_STATUS is not None:
+        if line not in _DEFERRED_STATUS:
+            _DEFERRED_STATUS.append(line)
+        return
+    print(line, file=sys.stderr)
+
+
+@contextlib.contextmanager
+def deferred_status():
+    """Collect status lines `publish_draft` would print on stderr; the caller prints them in order."""
+    global _DEFERRED_STATUS
+    prev = _DEFERRED_STATUS
+    _DEFERRED_STATUS = []
+    try:
+        yield _DEFERRED_STATUS
+    finally:
+        _DEFERRED_STATUS = prev
+
+
 def _replay_now(
     claim_id: str,
     *,
@@ -729,7 +760,7 @@ def _replay_now(
         if decision.unenforced:
             from .gate import UNENFORCED_MESSAGE
 
-            print(f"claimidx: ERROR: {UNENFORCED_MESSAGE}", file=sys.stderr)
+            _emit_unenforced(f"claimidx: ERROR: {UNENFORCED_MESSAGE}")
         # The eval passed but the gate refused to mint: nothing is on record, so `held` stays false
         # (held means a recorded hold); `eval_passed` keeps what the eval itself did.
         from .sandbox import refused_replay_info

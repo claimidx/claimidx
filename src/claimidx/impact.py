@@ -530,13 +530,13 @@ def path_b_cta(store: Store | None, actor: str | None = None) -> dict[str, Any]:
                 out["claim_id"] = last_published
             out["next"] = SHARE_CMD
         elif held and not published:
-            out["why"] = "hold alone is not a countable commons DID — sharing is optional: claimidx share --help"
+            out["why"] = "hold alone is not a countable commons DID - sharing is optional: claimidx share --help"
             out["next"] = SHARE_CMD
         else:
             out["why"] = "ask alone does not create a countable commons DID"
             out["next"] = SHARE_CMD
     else:
-        out["why"] = "countable commons DID — a claim of yours is shared to the commons"
+        out["why"] = "countable commons DID - a claim of yours is shared to the commons"
         out["next"] = f"after your next fix: {SHARE_CMD}"
     return out
 
@@ -628,7 +628,7 @@ def lifecycle_funnel(store: Store, *, days: int = 30) -> dict[str, Any]:
     }
 
 
-# COO/Growth shorthand: confirm ≈ local hold; publish ≈ claim; share ≈ commons push.
+# COO/Growth shorthand: confirm ~ local hold; publish ~ claim; share ~ commons push.
 _SCOREBOARD_ALIAS = {
     "confirm": "hold",
     "publish": "claim",
@@ -643,7 +643,7 @@ def render_funnel_scoreboard(life: dict[str, Any], *, commons: dict[str, Any] | 
     order = life.get("order") or list(_LIFECYCLE_ORDER)
     stages = life.get("stages") or {}
     lines = [
-        f"# funnel {days}d — local home event log only (not on commons / public ledger)",
+        f"# funnel {days}d - local home event log only (not on commons / public ledger)",
     ]
     if db:
         lines.append(f"# db {db}")
@@ -652,7 +652,7 @@ def render_funnel_scoreboard(life: dict[str, Any], *, commons: dict[str, Any] | 
     for s in order:
         st = stages.get(s) or {}
         alias = _SCOREBOARD_ALIAS.get(s)
-        label = f"{s} (≈{alias})" if alias else s
+        label = f"{s} (~{alias})" if alias else s  # ASCII: PowerShell 5.1 consoles mangle U+2248
         lines.append(f"  {label:<18} actors={st.get('actors', 0):<5} events={st.get('events', 0)}")
     drop = life.get("dropoff") or {}
     if drop:
@@ -670,7 +670,7 @@ def render_funnel_scoreboard(life: dict[str, Any], *, commons: dict[str, Any] | 
         n = (stages.get(s) or {}).get("actors", 0)
         path_bits.append(f"{name} {n}")
     if path_bits:
-        lines.append("lifecycle path actors: " + " → ".join(path_bits))
+        lines.append("lifecycle path actors: " + " -> ".join(path_bits))
     if commons and not commons.get("error"):
         pushes = commons.get("pushes") or {}
         push_n = pushes.get("count", 0) if isinstance(pushes, dict) else 0

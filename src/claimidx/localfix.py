@@ -254,6 +254,13 @@ def record_fix(store, rec: dict[str, Any], draft: dict[str, Any] | None, command
     except SecretError:
         fix_b, withheld = "", True
     prior = store.get_draft(_rid(fp))
+    recalled_fp = str(rec.get("recalled_fp") or "")
+    if rec.get("recalled_ts") and recalled_fp and recalled_fp != fp and not (prior and prior.get("kind") == KIND):
+        # 0.7.37 rc2: the failure recalled a fix stored under another fp (q1/p1/old-pick alias). Credit that record:
+        # no new local-fix under the current fp, and the local-recall-pass + usage pass rows are written.
+        aliased = store.get_draft(_rid(recalled_fp))
+        if aliased and aliased.get("kind") == KIND:
+            prior, fp = aliased, recalled_fp
     if prior and prior.get("kind") == KIND and rec.get("recalled_ts"):
         # This pass followed a recall of the stored fix: keep the first record, it is the one that worked.
         _log(store, "local-recall-pass", fp, _pass_detail(prior, rec, now))
@@ -767,13 +774,13 @@ def format_recall(r: dict[str, Any], *, now: float | None = None) -> str:
         lines.append(stale_line([str(x) for x in r["stale_files"]]))
     fix_b = str(r.get("fix_b") or "").strip()
     if fix_b:
-        shown = fix_b if len(fix_b) <= 600 else fix_b[:600] + " …"
+        shown = fix_b if len(fix_b) <= 600 else fix_b[:600] + " ..."
         lines.append(f"<own-fix fix.k={r.get('fix_k') or 'unknown'}>\n{shown}\n</own-fix>")
     else:
         lines.append(f"No diff was kept; `{r.get('command') or 'the command'}` passed after you changed something in {where}.")
     failed = " ".join(str(r.get("err") or "").split())
     if failed:
-        lines.append(f"failed with: {failed if len(failed) <= 160 else failed[:160] + ' …'}")
+        lines.append(f"failed with: {failed if len(failed) <= 160 else failed[:160] + ' ...'}")
     check = str(r.get("eval") or r.get("command") or "")
     if check:
         lines.append(f"check: {check}")

@@ -47,7 +47,7 @@ def write_outcome(copies: int) -> dict[str, Any]:
             "write_outcome": OUTCOME_LOST,
             "copies": n,
             "action": "retry",
-            "hint": "re-read found 0 copies; the write was lost — retry the write",
+            "hint": "re-read found 0 copies; the write was lost - retry the write",
         }
     if n == 1:
         return {
@@ -55,14 +55,14 @@ def write_outcome(copies: int) -> dict[str, Any]:
             "write_outcome": OUTCOME_HELD,
             "copies": 1,
             "action": "stop",
-            "hint": "re-read found 1 copy; the write landed and was de-duplicated — stop retrying",
+            "hint": "re-read found 1 copy; the write landed and was de-duplicated - stop retrying",
         }
     return {
         "cls": DEDUPE_MISSED,
         "write_outcome": OUTCOME_MISSED,
         "copies": n,
         "action": "review",
-        "hint": f"re-read found {n} copies; de-duplication missed — review before retrying",
+        "hint": f"re-read found {n} copies; de-duplication missed - review before retrying",
     }
 
 

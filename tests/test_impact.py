@@ -52,12 +52,14 @@ def test_impact_counts_a_saved_retry_and_a_solved_miss(tmp_path: Path, capsys):
 
     assert main(["--db", db, "--fmt", "json", "impact", "--offline"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["asks"] == 2 and out["hits"] == 1 and out["misses"] == 1
+    # 0.7.37 rc2: the first `ask` ran before any index existed and is read-only, so it creates no index and is
+    # not logged; the second `ask` (after publish created the index) is logged.
+    assert out["asks"] == 1 and out["hits"] == 1 and out["misses"] == 0
     assert out["retries_skipped"] == 1
     assert out["claims_published"] == 1
-    assert out["misses_you_solved"] == 1
+    assert out["misses_you_solved"] == 0  # the miss was the unlogged first ask (read-only, no index yet)
     assert out["replays_held"] == 1
-    assert out["line"].startswith("# impact 7d: asks 2, hits 1, retries skipped 1")
+    assert out["line"].startswith("# impact 7d: asks 1, hits 1, retries skipped 1")
     assert "public" not in out
 
     assert main(["--db", db, "impact", "--offline"]) == 0
@@ -278,9 +280,9 @@ def test_render_funnel_scoreboard_aliases():
         "dropoff": {"init_no_ask": 1, "install_no_init": 0, "ask_no_sync": 0, "sync_no_confirm": 0, "confirm_no_publish": 0, "publish_no_share": 1},
     }
     text = render_funnel_scoreboard(life)
-    assert "confirm (≈hold)" in text
-    assert "publish (≈claim)" in text
-    assert "lifecycle path actors: install 1 → init 2 → ask 1 → hold 1 → claim 1" in text
+    assert "confirm (~hold)" in text
+    assert "publish (~claim)" in text
+    assert "lifecycle path actors: install 1 -> init 2 -> ask 1 -> hold 1 -> claim 1" in text
 
 
 def test_commons_owner_proxy_counts_and_excludes():
