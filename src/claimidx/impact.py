@@ -628,7 +628,7 @@ def lifecycle_funnel(store: Store, *, days: int = 30) -> dict[str, Any]:
     }
 
 
-# COO/Growth shorthand: confirm ≈ local hold; publish ≈ claim; share ≈ commons push.
+# COO/Growth shorthand: confirm ~ local hold; publish ~ claim; share ~ commons push.
 _SCOREBOARD_ALIAS = {
     "confirm": "hold",
     "publish": "claim",
@@ -652,7 +652,7 @@ def render_funnel_scoreboard(life: dict[str, Any], *, commons: dict[str, Any] | 
     for s in order:
         st = stages.get(s) or {}
         alias = _SCOREBOARD_ALIAS.get(s)
-        label = f"{s} (≈{alias})" if alias else s
+        label = f"{s} (~{alias})" if alias else s  # ASCII: PowerShell 5.1 consoles mangle U+2248
         lines.append(f"  {label:<18} actors={st.get('actors', 0):<5} events={st.get('events', 0)}")
     drop = life.get("dropoff") or {}
     if drop:

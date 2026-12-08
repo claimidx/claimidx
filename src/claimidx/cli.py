@@ -1009,14 +1009,19 @@ def cmd_claim(ns: argparse.Namespace) -> int:
     # --local / keep-local never forces commons share.
     want_home = not local
     want_commons = (not local) and bool(getattr(ns, "share_yes", False) or getattr(ns, "share", False))
-    out = publish_draft(
-        draft,
-        db=_db_path(ns),
-        own=resolve_owner(ns.own),
-        replay=not ns.no_replay,
-        clean_room=not ns.no_clean_room,
-        local=local,
-    )
+    from .claim import deferred_status
+
+    # 0.7.37 rc3: the no-bwrap banner is collected here and printed with the status lines below (stdout before
+    # the Kept line when the claim stays local), so `claim --yes` / `--local --yes` leave stderr empty.
+    with deferred_status() as early_status:
+        out = publish_draft(
+            draft,
+            db=_db_path(ns),
+            own=resolve_owner(ns.own),
+            replay=not ns.no_replay,
+            clean_room=not ns.no_clean_room,
+            local=local,
+        )
     if out.get("ok") and want_home:
         store = _store(ns)
         claim = store.get(out["id"]) if out.get("id") else None
@@ -1041,11 +1046,17 @@ def cmd_claim(ns: argparse.Namespace) -> int:
         out["path_b"] = path_b_cta(_store(ns), resolve_owner(ns.own))
         _stamp_counts(_store(ns), out)
     if ns.fmt == "json":
+        for ln in early_status:
+            print(ln, file=sys.stderr)
         print(json.dumps(out, default=str))
     else:
         if not out.get("ok"):
+            for ln in early_status:
+                print(ln, file=sys.stderr)
             print(f"error: {out.get('error')}", file=sys.stderr)
         elif out.get("exists"):
+            for ln in early_status:
+                print(ln, file=sys.stderr)
             print(f"exists {out['id']} st={out.get('st')}")
         else:
             rp = out.get("replay") or {}
@@ -1063,6 +1074,8 @@ def cmd_claim(ns: argparse.Namespace) -> int:
             # after the Kept line. When the Kept line will print, every status line goes to stdout before it and
             # nothing is written to stderr after it.
             status = sys.stdout if kept else sys.stderr
+            for ln in early_status:
+                print(ln, file=status)
             for w in out.get("warn") or []:
                 print(f"warn {w}", file=status)
             print(destination, file=status)
@@ -3134,6 +3147,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 READ_ONLY_CMDS = frozenset({"doctor", "whoami", "impact", "ask"})
+# 0.7.37 rc3 (COO (5)): reads that create no file in a fresh HOME either (an absent index reads as empty).
+NO_CREATE_CMDS = frozenset({"recall", "stats", "events"})
 
 
 def _report_read_only_no_identity() -> None:
@@ -3184,7 +3199,7 @@ def _main(argv: list[str] | None = None) -> int:
     from .team import set_read_only
 
     read_only = getattr(ns, "cmd", None) in READ_ONLY_CMDS
-    set_read_only(read_only)
+    set_read_only(read_only or getattr(ns, "cmd", None) in NO_CREATE_CMDS)
     if read_only:
         set_no_mint(True)
         _report_read_only_no_identity()

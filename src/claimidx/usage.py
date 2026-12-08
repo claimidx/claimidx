@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS usage_log (
 )
 """
 
+UNKNOWN = "unknown"
+
 _MCP_CLIENT: dict[str, str] = {}
 
 # Harness markers in the environment. The value is what `stats` shows locally; never public.
@@ -283,18 +285,19 @@ def stats(store, *, since_days: float = 7.0, now: float | None = None) -> dict[s
         "loop_runs_beyond_limit": beyond,
         "usage": {
             "rows": len(usage),
-            "recalls_by_match": dict(Counter(str(r.get("match") or "") for r in recall_rows if r.get("event") == "recall")),
-            "repeats_by_cap": dict(Counter(str(r.get("cap") or "") for r in recall_rows if r.get("event") == "repeat")),
+            "recalls_by_match": dict(Counter(str(r.get("match") or "") or UNKNOWN for r in recall_rows if r.get("event") == "recall")),
+            "repeats_by_cap": dict(Counter(str(r.get("cap") or "") or UNKNOWN for r in recall_rows if r.get("event") == "repeat")),
             "recalls_with_fix_text": sum(1 for r in recall_rows if r.get("event") == "recall" and r.get("has_fix_text")),
             "passes": len(pass_rows),
-            "passes_by_match": dict(Counter(str(r.get("match") or "") for r in pass_rows)),
-            "used": dict(Counter(str(r.get("used") or "") for r in pass_rows)),
+            "passes_by_match": dict(Counter(str(r.get("match") or "") or UNKNOWN for r in pass_rows)),
+            "used": dict(Counter(str(r.get("used") or "") or UNKNOWN for r in pass_rows)),
             "pass_tries_median": _med([float(r.get("tries") or 0) for r in pass_rows if r.get("tries")]),
             "pass_wall_s_median": _med([float(r["wall_s"]) for r in pass_rows if r.get("wall_s") is not None]),
             "open_episodes": len(open_eps),
             "queries": sum(1 for r in usage if r.get("event") == "query"),
-            "by_client": dict(Counter(str(r.get("client") or "") for r in usage)),
-            "by_model": dict(Counter(str(r.get("model") or "") for r in usage)),
+            # 0.7.37 rc3: an undetected client/model is "unknown", never an empty key (PS5.1 ConvertFrom-Json rejects "").
+            "by_client": dict(Counter(str(r.get("client") or "") or UNKNOWN for r in usage)),
+            "by_model": dict(Counter(str(r.get("model") or "") or UNKNOWN for r in usage)),
         },
         "top_repeated_fps": [{"fp": fp, "failures": n, "recalls": recall_count.get(fp, 0)} for fp, n in fail_count.most_common(10) if n >= 2],
     }

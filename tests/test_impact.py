@@ -280,8 +280,8 @@ def test_render_funnel_scoreboard_aliases():
         "dropoff": {"init_no_ask": 1, "install_no_init": 0, "ask_no_sync": 0, "sync_no_confirm": 0, "confirm_no_publish": 0, "publish_no_share": 1},
     }
     text = render_funnel_scoreboard(life)
-    assert "confirm (≈hold)" in text
-    assert "publish (≈claim)" in text
+    assert "confirm (~hold)" in text
+    assert "publish (~claim)" in text
     assert "lifecycle path actors: install 1 -> init 2 -> ask 1 -> hold 1 -> claim 1" in text
 
 
