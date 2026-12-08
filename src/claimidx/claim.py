@@ -654,6 +654,11 @@ _DEFERRED_STATUS: list[str] | None = None
 
 
 def _emit_unenforced(line: str) -> None:
+    emit_status(line)
+
+
+def emit_status(line: str) -> None:
+    """A status line: collected while `deferred_status()` is active (CLI `claim`), else printed on stderr."""
     if _DEFERRED_STATUS is not None:
         if line not in _DEFERRED_STATUS:
             _DEFERRED_STATUS.append(line)
